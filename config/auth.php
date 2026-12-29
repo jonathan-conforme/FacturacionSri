@@ -4,6 +4,9 @@ use App\Models\User;
 
 return [
 
+    // Registro público de usuarios (cerrado por defecto)
+    'allow_registration' => (bool) env('ALLOW_REGISTRATION', false),
+
     /*
     |--------------------------------------------------------------------------
     | Authentication Defaults

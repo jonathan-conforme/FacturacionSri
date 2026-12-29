@@ -22,6 +22,9 @@ class Comprobante extends Model
         'clave_acceso',
         'fecha_emision',
         'periodo_fiscal',
+        'metadata_ats',
+        'codigo_porcentaje_iva',
+        'tarifa_iva',
         'total_sin_impuestos',
         'subtotal_15',
         'subtotal_0',
@@ -35,6 +38,10 @@ class Comprobante extends Model
         'xml_generado_path',
         'xml_firmado_path',
         'pdf_ride_path',
+    ];
+
+    protected $casts = [
+        'metadata_ats' => 'array',
     ];
 
     public function emisor()

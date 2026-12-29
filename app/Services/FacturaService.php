@@ -42,7 +42,7 @@ class FacturaService
                 $cantidad = $item['cantidad'];
                 $descuento = $item['descuento'] ?? 0;
 
-                $precioTotalSinImpuesto = ($precioUnitario * $cantidad) - $descuento;
+                $precioTotalSinImpuesto = round(($precioUnitario * $cantidad) - $descuento, 2);
                 $valorImpuesto = round($precioTotalSinImpuesto * ($tarifaObj->porcentaje / 100), 2);
 
                 $totalSinImpuestos += $precioTotalSinImpuesto;
@@ -64,7 +64,7 @@ class FacturaService
             }
 
             $propina = $data['propina'] ?? 0;
-            $importeTotal = $totalSinImpuestos + $montoIva + $propina;
+            $importeTotal = round($totalSinImpuestos + $montoIva + $propina, 2);
 
             // 2. Preparar correlativo y fecha
                         $ultimoSecuencial = Comprobante::where('emisor_id', $emisor->id)

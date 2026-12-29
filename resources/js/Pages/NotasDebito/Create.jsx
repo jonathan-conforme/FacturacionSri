@@ -130,8 +130,8 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
                                             </select>
                                             <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                                         </div>
-                                        {errors.porcentaje_iva && (
-                                            <p className="text-xs text-destructive">{errors.porcentaje_iva}</p>
+                                        {errors.codigo_porcentaje_iva && (
+                                            <p className="text-xs text-destructive">{errors.codigo_porcentaje_iva}</p>
                                         )}
                                     </div>
                                 </div>

@@ -71,23 +71,12 @@ class XmlNotaDebitoBuilder
         // Impuestos
         $impuestosNode = $infoND->addChild('impuestos');
 
-        if (($comprobante->subtotal_15 ?? 0) > 0) {
-            $impuestoNode = $impuestosNode->addChild('impuesto');
-            $impuestoNode->addChild('codigo', '2'); // 2 = IVA
-            $impuestoNode->addChild('codigoPorcentaje', '4'); // 4 = IVA 15%
-            $impuestoNode->addChild('tarifa', '15.00');
-            $impuestoNode->addChild('baseImponible', $this->num($comprobante->subtotal_15));
-            $impuestoNode->addChild('valor', $this->num($comprobante->monto_iva));
-        }
-
-        if (($comprobante->subtotal_0 ?? 0) > 0 || (($comprobante->subtotal_15 ?? 0) == 0 && ($comprobante->subtotal_0 ?? 0) == 0)) {
-            $impuestoNode = $impuestosNode->addChild('impuesto');
-            $impuestoNode->addChild('codigo', '2');
-            $impuestoNode->addChild('codigoPorcentaje', '0'); // 0 = IVA 0%
-            $impuestoNode->addChild('tarifa', '0.00');
-            $impuestoNode->addChild('baseImponible', $this->num($comprobante->subtotal_0 ?? 0));
-            $impuestoNode->addChild('valor', '0.00');
-        }
+        $impuestoNode = $impuestosNode->addChild('impuesto');
+        $impuestoNode->addChild('codigo', '2'); // 2 = IVA
+        $impuestoNode->addChild('codigoPorcentaje', $comprobante->codigo_porcentaje_iva ?? '4');
+        $impuestoNode->addChild('tarifa', $this->num($comprobante->tarifa_iva ?? 15));
+        $impuestoNode->addChild('baseImponible', $this->num($comprobante->total_sin_impuestos));
+        $impuestoNode->addChild('valor', $this->num($comprobante->monto_iva));
 
         $infoND->addChild('valorTotal', $this->num($comprobante->importe_total));
 

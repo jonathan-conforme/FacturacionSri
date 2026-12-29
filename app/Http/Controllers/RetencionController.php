@@ -36,9 +36,11 @@ class RetencionController extends Controller
     {
         $comprobante = $this->retencionService->crear($request->validated());
 
+        $mensaje = $this->retencionService->construirMensajeResultado($comprobante);
+
         return redirect()
             ->route('retenciones.index')
-            ->with('message', $this->retencionService->construirMensajeResultado($comprobante));
+            ->with($mensaje['type'], $mensaje['text']);
     }
 
 }

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Comprobante;
 use App\Models\Emisor;
+use App\Models\ImpuestoTarifa;
 use App\Services\Sri\SignatureService;
 use App\Services\Sri\SriService;
 use App\Services\Xml\XmlNotaDebitoBuilder;
@@ -53,13 +54,18 @@ class NotaDebitoService
                 $codigoNumerico
             );
 
-            $subtotal = array_reduce($data['motivos'], fn($acc, $m) => $acc + (float)$m['valor'], 0.0);
-            $porcentajeIva = (float) ($data['porcentaje_iva'] ?? 15);
-            $montoIva = $subtotal * ($porcentajeIva / 100);
-            $total = $subtotal + $montoIva;
+            $tarifa = ImpuestoTarifa::where('codigo_impuesto', '2')
+                ->where('codigo_porcentaje', $data['codigo_porcentaje_iva'])
+                ->firstOrFail();
 
-            $subtotal15 = ($porcentajeIva == 15) ? $subtotal : 0.0;
-            $subtotal0  = ($porcentajeIva == 0)  ? $subtotal : 0.0;
+            $subtotal = round(array_reduce($data['motivos'], fn($acc, $m) => $acc + (float)$m['valor'], 0.0), 2);
+            $porcentajeIva = (float) $tarifa->porcentaje;
+            $montoIva = round($subtotal * ($porcentajeIva / 100), 2);
+            $total = round($subtotal + $montoIva, 2);
+
+            // subtotal_15 = base gravada (cualquier tarifa > 0)
+            $subtotal15 = $porcentajeIva > 0 ? $subtotal : 0.0;
+            $subtotal0  = $porcentajeIva > 0 ? 0.0 : $subtotal;
 
             $comprobante = Comprobante::create([
                 'emisor_id' => $emisor->id,
@@ -75,6 +81,8 @@ class NotaDebitoService
                 'subtotal_15' => $subtotal15,
                 'subtotal_0' => $subtotal0,
                 'monto_iva' => $montoIva,
+                'codigo_porcentaje_iva' => $tarifa->codigo_porcentaje,
+                'tarifa_iva' => $tarifa->porcentaje,
                 'importe_total' => $total,
                 'estado_sri' => 'PENDIENTE',
             ]);

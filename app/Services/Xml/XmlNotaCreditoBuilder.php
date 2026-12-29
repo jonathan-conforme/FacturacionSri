@@ -73,20 +73,11 @@ class XmlNotaCreditoBuilder
         // totalConImpuestos: SIN etiqueta tarifa (no existe en este nivel)
         $totales = $info->addChild('totalConImpuestos');
 
-        if ($nc->subtotal_15 > 0) {
+        foreach (TotalesImpuestos::agrupar($nc->detalles) as $total) {
             $ti = $totales->addChild('totalImpuesto');
-            $ti->addChild('codigo', '2');
-            $ti->addChild('codigoPorcentaje', '4'); // IVA 15%
-            $ti->addChild('baseImponible', $this->num($nc->subtotal_15));
-            $ti->addChild('valor', $this->num($nc->monto_iva));
-        }
-
-        if ($nc->subtotal_0 > 0 || ($nc->subtotal_15 == 0 && $nc->subtotal_0 == 0)) {
-            $ti = $totales->addChild('totalImpuesto');
-            $ti->addChild('codigo', '2');
-            $ti->addChild('codigoPorcentaje', '0'); // IVA 0%
-            $ti->addChild('baseImponible', $this->num($nc->subtotal_0 ?? 0));
-            $ti->addChild('valor', '0.00');
+            foreach ($total as $etiqueta => $valor) {
+                $ti->addChild($etiqueta, $valor);
+            }
         }
 
         $info->addChild('motivo', $this->esc($nc->motivo));

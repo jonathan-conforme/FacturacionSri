@@ -5,7 +5,6 @@ namespace App\Http\Requests;
 use App\Models\Comprobante;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
-use App\Models\ImpuestoTarifa;
 
 class StoreNotaDebitoRequest extends FormRequest
 {
@@ -42,14 +41,6 @@ class StoreNotaDebitoRequest extends FormRequest
             }
         }
 
-        // Resuelve porcentaje_iva a partir de codigo_porcentaje_iva enviado desde React
-        if (! $this->has('porcentaje_iva') && $this->filled('codigo_porcentaje_iva')) {
-            $tarifa = ImpuestoTarifa::where('codigo_porcentaje', $this->codigo_porcentaje_iva)->first();
-            if ($tarifa) {
-                $mergeData['porcentaje_iva'] = $tarifa->porcentaje;
-            }
-        }
-
         if (! empty($mergeData)) {
             $this->merge($mergeData);
         }
@@ -69,8 +60,7 @@ class StoreNotaDebitoRequest extends FormRequest
             'fecha_emision' => ['required', 'date'],
             'num_doc_modificado' => ['required', 'string', 'regex:/^\d{3}-\d{3}-\d{9}$/'],
             'fecha_emision_doc_sustento' => ['required', 'date'],
-            'porcentaje_iva' => ['required', 'numeric'],
-            'codigo_porcentaje_iva' => ['nullable', 'string'],
+            'codigo_porcentaje_iva' => ['required', 'string', 'exists:impuesto_tarifas,codigo_porcentaje'],
             'forma_pago' => ['nullable', 'string'],
             'motivos' => ['required', 'array', 'min:1'],
             'motivos.*.razon' => ['required', 'string', 'max:300'],

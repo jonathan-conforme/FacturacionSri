@@ -54,28 +54,18 @@ class XmlFacturaBuilder
         }
 
         $infoFactura->addChild('totalSinImpuestos', number_format($comprobante->total_sin_impuestos, 2, '.', ''));
-        $infoFactura->addChild('totalDescuento', number_format($comprobante->total_descuento ?? 0, 2, '.', ''));
+        $infoFactura->addChild('totalDescuento', number_format($comprobante->detalles->sum(fn ($d) => (float) $d->descuento), 2, '.', ''));
 
-       // Total Con Impuestos
-$totalConImpuestos = $infoFactura->addChild('totalConImpuestos');
+        $totalConImpuestos = $infoFactura->addChild('totalConImpuestos');
 
-if ($comprobante->subtotal_15 > 0) {
-    $ti = $totalConImpuestos->addChild('totalImpuesto');
-    $ti->addChild('codigo', '2');
-    $ti->addChild('codigoPorcentaje', '4');   // 15% según tabla 17
-    $ti->addChild('baseImponible', number_format($comprobante->subtotal_15, 2, '.', ''));
-    $ti->addChild('valor', number_format($comprobante->monto_iva, 2, '.', ''));
-}
+        foreach (TotalesImpuestos::agrupar($comprobante->detalles) as $total) {
+            $ti = $totalConImpuestos->addChild('totalImpuesto');
+            foreach ($total as $etiqueta => $valor) {
+                $ti->addChild($etiqueta, $valor);
+            }
+        }
 
-if ($comprobante->subtotal_0 > 0 || ($comprobante->subtotal_15 == 0 && $comprobante->subtotal_0 == 0)) {
-    $ti = $totalConImpuestos->addChild('totalImpuesto');
-    $ti->addChild('codigo', '2');
-    $ti->addChild('codigoPorcentaje', '0');
-    $ti->addChild('baseImponible', number_format($comprobante->subtotal_0 ?? 0, 2, '.', ''));
-    $ti->addChild('valor', '0.00');
-}
-
-$infoFactura->addChild('propina', '0.00');
+$infoFactura->addChild('propina', number_format((float) $comprobante->propina, 2, '.', ''));
 $infoFactura->addChild('importeTotal', number_format($comprobante->importe_total, 2, '.', ''));
 $infoFactura->addChild('moneda', 'DOLAR');
 
@@ -89,8 +79,8 @@ $pago->addChild('total', number_format($comprobante->importe_total, 2, '.', ''))
             $detalle = $detalles->addChild('detalle');
             $detalle->addChild('codigoPrincipal', htmlspecialchars($det->codigo_principal, ENT_XML1, 'UTF-8'));
             $detalle->addChild('descripcion', htmlspecialchars($det->descripcion, ENT_XML1, 'UTF-8'));
-            $detalle->addChild('cantidad', number_format($det->cantidad, 2, '.', ''));
-            $detalle->addChild('precioUnitario', number_format($det->precio_unitario, 2, '.', ''));
+            $detalle->addChild('cantidad', number_format($det->cantidad, 6, '.', ''));
+            $detalle->addChild('precioUnitario', number_format($det->precio_unitario, 6, '.', ''));
             $detalle->addChild('descuento', number_format($det->descuento ?? 0, 2, '.', ''));
             $detalle->addChild('precioTotalSinImpuesto', number_format($det->precio_total_sin_impuesto, 2, '.', ''));
 
