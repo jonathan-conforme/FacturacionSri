@@ -7,11 +7,12 @@ use App\Models\Emisor;
 use App\Services\Sri\SignatureService;
 use App\Services\Sri\SriService;
 use App\Services\Xml\XmlNotaCreditoBuilder;
-use Carbon\Carbon;
-use Exception;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use App\Jobs\ProcesarComprobanteSriJob;
+use Carbon\Carbon;
+use Exception;
 use Throwable;
 
 class NotaCreditoService
@@ -219,41 +220,11 @@ class NotaCreditoService
             $nc->update([
                 'xml_generado_path' => $xmlPath,
                 'xml_firmado_path' => $xmlFirmadoPath,
+                'estado_sri' => 'EN_COLA',// Marcamos como EN_COLA para que el Job procese la nota de crédito en segundo plano
             ]);
+            // Despachar el Job para procesar la nota de crédito en segundo plano
+            ProcesarComprobanteSriJob::dispatch($nc);
 
-            // Recepción (el XML va sin base64: SoapClient ya lo codifica)
-            $recepcion = $this->sriService->enviarComprobante($xmlFirmado, $emisor->ambiente);
-
-            if ($recepcion['estado'] !== 'RECIBIDA') {
-                $nc->update([
-                    'estado_sri' => 'DEVUELTA',
-                    'mensajes_sri' => json_encode($recepcion['errores'], JSON_UNESCAPED_UNICODE),
-                ]);
-
-                return $nc;
-            }
-
-            // Autorización: el SRI a veces tarda unos segundos, se reintenta
-            $autorizacion = null;
-            for ($intento = 1; $intento <= 3; $intento++) {
-                $autorizacion = $this->sriService->autorizarComprobante($nc->clave_acceso, $emisor->ambiente);
-
-                $sinRespuesta = str_starts_with($autorizacion['errores'][0] ?? '', 'Sin respuesta');
-                if (! $sinRespuesta) {
-                    break;
-                }
-                sleep(2);
-            }
-
-            $nc->update([
-                'estado_sri' => $autorizacion['estado'],
-                'fecha_autorizacion' => isset($autorizacion['fechaAutorizacion'])
-                    ? Carbon::parse($autorizacion['fechaAutorizacion'])
-                        ->setTimezone(config('app.timezone'))
-                        ->toDateTimeString()
-                    : null,
-                'mensajes_sri' => json_encode($autorizacion['errores'] ?? [], JSON_UNESCAPED_UNICODE),
-            ]);
         } catch (Throwable $e) {
             // ProcessFailedException incluye el comando completo (con la contraseña del .p12)
             $mensaje = $password ? str_replace($password, '********', $e->getMessage()) : $e->getMessage();

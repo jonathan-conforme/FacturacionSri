@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import FlashMessages from '@/Components/FlashMessages';
-import { Head, useForm, router } from '@inertiajs/react';
+import { Head, useForm } from '@inertiajs/react';
 import { Button } from '@/Components/ui/button';
 import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
@@ -9,42 +8,23 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/Components/ui/card';
 import { ChevronDown, Loader2, Plus, Trash2, FilePlus, AlertTriangle } from 'lucide-react';
 
 export default function Create({ auth, factura, tarifasIva = [] }) {
-    // Si la tarifa por defecto no existe en las props, toma la primera o '4' (15%)
-    const tarifaPorDefecto = tarifasIva.find((t) => t.porcentaje === '15.00' || t.porcentaje == 15)?.codigo_porcentaje 
-        || tarifasIva[0]?.codigo_porcentaje 
+    const tarifaPorDefecto = tarifasIva.find((t) => t.porcentaje === '15.00' || t.porcentaje == 15)?.codigo_porcentaje
+        || tarifasIva[0]?.codigo_porcentaje
         || '4';
 
     const { data, setData, post, processing, errors } = useForm({
-        emisor_id: factura?.emisor_id || 1, // Ajustar según el emisor activo en sesión/contexto
+        emisor_id: factura?.emisor_id || 1,
         comprobante_id: factura?.id || '',
         cliente_id: factura?.cliente?.id || '',
-        fecha_emision: new Date().toISOString().split('T')[0],
+        fecha_emision: new Date().toLocaleDateString('en-CA'),
         codigo_porcentaje_iva: tarifaPorDefecto,
         motivos: [
-            { razon: '', valor: 0.00 }
+            { razon: '', valor: '' }
         ]
     });
 
-    // Control de overlay y tiempos de espera para la comunicación con el SRI
-    const [elapsedSeconds, setElapsedSeconds] = useState(0);
-
-    useEffect(() => {
-        let interval = null;
-        if (processing) {
-            setElapsedSeconds(0);
-            interval = setInterval(() => setElapsedSeconds((prev) => prev + 1), 1000);
-        }
-        return () => clearInterval(interval);
-    }, [processing]);
-
-    const getLoadingMessage = () => {
-        if (elapsedSeconds < 5) return 'Generando XML de Nota de Débito, firmando y transmitiendo al SRI...';
-        if (elapsedSeconds < 12) return 'El Web Service del SRI está respondiendo con latencia...';
-        return 'Presentando alto tráfico en el SRI. Mantén abierta esta ventana...';
-    };
-
     const handleAddMotivo = () => {
-        setData('motivos', [...data.motivos, { razon: '', valor: 0.00 }]);
+        setData('motivos', [...data.motivos, { razon: '', valor: '' }]);
     };
 
     const handleRemoveMotivo = (index) => {
@@ -58,11 +38,9 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
         setData('motivos', updated);
     };
 
-    // Obtener porcentaje numérico según la tarifa seleccionada de la BD
     const tarifaSeleccionada = tarifasIva.find((t) => t.codigo_porcentaje === data.codigo_porcentaje_iva);
     const porcentajeIva = tarifaSeleccionada ? parseFloat(tarifaSeleccionada.porcentaje) : 15;
 
-    // Cálculos dinámicos
     const subtotal = data.motivos.reduce((acc, m) => acc + (parseFloat(m.valor) || 0), 0);
     const montoIva = subtotal * (porcentajeIva / 100);
     const totalNotaDebito = subtotal + montoIva;
@@ -75,18 +53,6 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
     return (
         <AuthenticatedLayout user={auth.user}>
             <Head title="Nueva Nota de Débito" />
-
-            {/* Modal Overlay de Procesamiento SRI */}
-            {processing && (
-                <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/60 backdrop-blur-xs p-4 text-center">
-                    <div className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6 shadow-2xl">
-                        <Loader2 className="mx-auto size-12 animate-spin text-primary" />
-                        <h3 className="text-lg font-semibold text-primary">Procesando Nota de Débito</h3>
-                        <p className="text-sm text-gray-600">{getLoadingMessage()}</p>
-                        <div className="text-xs font-mono text-gray-400">Tiempo transcurrido: {elapsedSeconds}s</div>
-                    </div>
-                </div>
-            )}
 
             <div className="min-h-screen bg-secondary/40 py-10">
                 <div className="mx-auto max-w-4xl space-y-6 sm:px-6 lg:px-8">
@@ -124,7 +90,7 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
                                     <div className="text-right">
                                         <span className="block text-xs text-muted-foreground">Total Factura:</span>
                                         <span className="font-bold text-primary">
-                                            \${factura ? parseFloat(factura.importe_total).toFixed(2) : '0.00'}
+                                            ${factura ? parseFloat(factura.importe_total).toFixed(2) : '0.00'}
                                         </span>
                                     </div>
                                 </div>
@@ -143,6 +109,9 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
                                             onChange={(e) => setData('fecha_emision', e.target.value)}
                                             required
                                         />
+                                        {errors.fecha_emision && (
+                                            <p className="text-xs text-destructive">{errors.fecha_emision}</p>
+                                        )}
                                     </div>
 
                                     <div className="space-y-2">
@@ -161,6 +130,9 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
                                             </select>
                                             <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                                         </div>
+                                        {errors.porcentaje_iva && (
+                                            <p className="text-xs text-destructive">{errors.porcentaje_iva}</p>
+                                        )}
                                     </div>
                                 </div>
 
@@ -176,27 +148,35 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
                                     </div>
 
                                     {data.motivos.map((m, idx) => (
-                                        <div key={idx} className="flex items-center gap-3">
-                                            <Input
-                                                placeholder="Ej: Intereses por mora, penalización contractual"
-                                                value={m.razon}
-                                                onChange={(e) => handleMotivoChange(idx, 'razon', e.target.value)}
-                                                className="flex-1"
-                                                required
-                                            />
-                                            <Input
-                                                type="number"
-                                                step="0.01"
-                                                placeholder="0.00"
-                                                value={m.valor}
-                                                onChange={(e) => handleMotivoChange(idx, 'valor', e.target.value)}
-                                                className="w-32 text-right"
-                                                required
-                                            />
-                                            {data.motivos.length > 1 && (
-                                                <Button type="button" variant="ghost" size="icon" onClick={() => handleRemoveMotivo(idx)}>
-                                                    <Trash2 className="size-4 text-destructive" />
-                                                </Button>
+                                        <div key={idx} className="space-y-1">
+                                            <div className="flex items-center gap-3">
+                                                <Input
+                                                    placeholder="Ej: Intereses por mora, penalización contractual"
+                                                    value={m.razon}
+                                                    onChange={(e) => handleMotivoChange(idx, 'razon', e.target.value)}
+                                                    className="flex-1"
+                                                    required
+                                                />
+                                                <Input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0.01"
+                                                    placeholder="0.00"
+                                                    value={m.valor}
+                                                    onChange={(e) => handleMotivoChange(idx, 'valor', e.target.value)}
+                                                    className="w-32 text-right"
+                                                    required
+                                                />
+                                                {data.motivos.length > 1 && (
+                                                    <Button type="button" variant="ghost" size="icon" onClick={() => handleRemoveMotivo(idx)}>
+                                                        <Trash2 className="size-4 text-destructive" />
+                                                    </Button>
+                                                )}
+                                            </div>
+                                            {(errors[`motivos.${idx}.razon`] || errors[`motivos.${idx}.valor`]) && (
+                                                <p className="text-xs text-destructive">
+                                                    {errors[`motivos.${idx}.razon`] || errors[`motivos.${idx}.valor`]}
+                                                </p>
                                             )}
                                         </div>
                                     ))}
@@ -206,15 +186,15 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
                                 <div className="space-y-1 text-right text-sm border-t pt-4">
                                     <div className="flex justify-end gap-8 text-muted-foreground">
                                         <span>Subtotal:</span>
-                                        <span className="font-mono text-primary font-medium">\${subtotal.toFixed(2)}</span>
+                                        <span className="font-mono text-primary font-medium">${subtotal.toFixed(2)}</span>
                                     </div>
                                     <div className="flex justify-end gap-8 text-muted-foreground">
                                         <span>IVA ({porcentajeIva}%):</span>
-                                        <span className="font-mono text-primary font-medium">\${montoIva.toFixed(2)}</span>
+                                        <span className="font-mono text-primary font-medium">${montoIva.toFixed(2)}</span>
                                     </div>
                                     <div className="flex justify-end gap-8 font-bold text-lg text-primary pt-2">
                                         <span>Total:</span>
-                                        <span className="font-mono">\${totalNotaDebito.toFixed(2)}</span>
+                                        <span className="font-mono">${totalNotaDebito.toFixed(2)}</span>
                                     </div>
                                 </div>
                             </CardContent>
@@ -226,14 +206,23 @@ export default function Create({ auth, factura, tarifasIva = [] }) {
                                 Cancelar
                             </Button>
                             <Button type="submit" disabled={processing || !data.comprobante_id}>
-                                <FilePlus className="size-4" />
-                                Emitir Nota de Débito
+                                {processing ? (
+                                    <>
+                                        <Loader2 className="size-4 animate-spin" />
+                                        Encolando...
+                                    </>
+                                ) : (
+                                    <>
+                                        <FilePlus className="size-4" />
+                                        Emitir Nota de Débito
+                                    </>
+                                )}
                             </Button>
                         </div>
                     </form>
                 </div>
             </div>
-            <FlashMessages />
         </AuthenticatedLayout>
     );
 }
+

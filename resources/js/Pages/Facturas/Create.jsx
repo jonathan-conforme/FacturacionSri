@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import FlashMessages from '@/Components/FlashMessages';
 import { Head, useForm } from '@inertiajs/react';
-
 import { Button } from '@/Components/ui/button';
 import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
@@ -90,14 +88,17 @@ export default function Create({ auth, clientes, impuestos }) {
     }, [processing]);
 
     // Mensaje dinámico según los segundos que lleva procesando
+    //const getLoadingMessage = () => {
+    //  if (elapsedSeconds < 5) {
+    //      return 'Generando XML, firmando digitalmente y enviando al SRI...';
+    //  } else if (elapsedSeconds < 12) {
+    //     return 'El servidor del SRI está respondiendo con lentitud. Por favor no cierres la página...';
+    //  } else {
+    //       return 'El portal del SRI presenta un alto tráfico en este momento. Continuamos procesando la autorización...';
+    //  }
+    // };
     const getLoadingMessage = () => {
-        if (elapsedSeconds < 5) {
-            return 'Generando XML, firmando digitalmente y enviando al SRI...';
-        } else if (elapsedSeconds < 12) {
-            return 'El servidor del SRI está respondiendo con lentitud. Por favor no cierres la página...';
-        } else {
-            return 'El portal del SRI presenta un alto tráfico en este momento. Continuamos procesando la autorización...';
-        }
+        return 'Generando XML, firmando digitalmente y enviando a la cola del SRI...';
     };
 
     const handleAddItem = () => {
@@ -425,7 +426,6 @@ export default function Create({ auth, clientes, impuestos }) {
                     </form>
                 </div>
             </div>
-            <FlashMessages />
         </AuthenticatedLayout>
     );
 }

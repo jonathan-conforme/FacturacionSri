@@ -1,8 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import FlashMessages from '@/Components/FlashMessages';
 import { Head, useForm } from '@inertiajs/react';
-
 import { Button } from '@/Components/ui/button';
 import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
@@ -27,12 +25,12 @@ import {
     Package,
     Plus,
     Route,
+    Sparkles,
     Trash2,
     Truck,
     UserRound,
 } from 'lucide-react';
 
-/* ---------- Solo presentación ---------- */
 const Th = ({ children, className = '' }) => (
     <TableHead className={`h-11 px-3 text-xs font-semibold uppercase tracking-wider text-primary-foreground ${className}`}>
         {children}
@@ -43,109 +41,113 @@ const selectClass =
     'h-9 w-full appearance-none rounded-md border border-input bg-white pl-9 pr-9 text-sm text-primary shadow-xs outline-none transition focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
 const cellInput = 'h-9 text-sm text-primary';
+const hoyLocal = () => new Date().toLocaleDateString('en-CA');
 
-export default function Create({ auth, emisores = [], clientes = [], comprobantes = [], siguienteSecuencial = '000000001' }) {
+const itemVacio = () => ({
+    codigo_interno: 'PROD001',
+    codigo_adicional: '',
+    descripcion: '',
+    cantidad: 1,
+});
+
+export default function Create({
+    auth,
+    emisores = [],
+    clientes = [],
+    comprobantes = [],
+    siguienteSecuencial = '000000001',
+    facturaId = null,
+}) {
+    // Detecta si viene ?factura=ID (por prop de Inertia o query string) para modo automático; si no, queda null (modo manual)
+    const idFacturaUrl = facturaId || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('factura') : null);
+    const facturaInicial = idFacturaUrl
+        ? comprobantes.find((c) => String(c.id) === String(idFacturaUrl))
+        : null;
+    const clienteInicial = facturaInicial
+        ? clientes.find((cli) => String(cli.id) === String(facturaInicial.cliente_id))
+        : null;
+
     const { data, setData, post, processing, errors } = useForm({
-        emisor_id: emisores[0]?.id || '',
-        cliente_id: '',
-        comprobante_id: '',
+        emisor_id: facturaInicial?.emisor_id || emisores[0]?.id || '',
+        cliente_id: facturaInicial?.cliente_id || '',
+        comprobante_id: facturaInicial?.id || '',
         establecimiento: emisores[0]?.codigo_establecimiento || '001',
         punto_emision: emisores[0]?.punto_emision || '001',
-        secuencial: siguienteSecuencial, // <--- Carga el siguiente número autocalculado
-        fecha_emision: new Date().toISOString().split('T')[0],
+        secuencial: siguienteSecuencial,
+        fecha_emision: hoyLocal(),
 
-        // Datos del Transporte
+        // Datos del Transporte (siempre manuales/editables)
         dir_partida: emisores[0]?.dir_matriz || '',
         tipo_identificacion_transportista: '04',
         identificacion_transportista: '',
         razon_social_transportista: '',
         placa: '',
-        fecha_inicio_transporte: new Date().toISOString().split('T')[0],
-        fecha_fin_transporte: new Date().toISOString().split('T')[0],
+        fecha_inicio_transporte: hoyLocal(),
+        fecha_fin_transporte: hoyLocal(),
 
         // Destino y Documento Sustento
-        dir_destinatario: '',
-        motivo_traslado: 'Traslado de mercadería',
+        dir_destinatario: clienteInicial?.direccion || facturaInicial?.cliente?.direccion || '',
+        motivo_traslado: 'Venta / Entrega de mercadería',
         ruta: '',
         cod_doc_sustento: '01',
-        num_doc_sustento: '',
-        num_aut_doc_sustento: '',
-        fecha_emision_doc_sustento: '',
+        num_doc_sustento: facturaInicial
+            ? `${String(facturaInicial.establecimiento).padStart(3, '0')}-${String(facturaInicial.punto_emision).padStart(3, '0')}-${String(facturaInicial.secuencial).padStart(9, '0')}`
+            : '',
+        num_aut_doc_sustento: facturaInicial?.clave_acceso || '',
+        fecha_emision_doc_sustento: facturaInicial?.fecha_emision || '',
 
-        // Detalles de bienes trasladados
-        detalles: [
-            {
-                codigo_interno: 'PROD001',
-                codigo_adicional: '',
-                descripcion: '',
-                cantidad: 1,
-            },
-        ],
+        detalles: facturaInicial?.detalles?.length > 0
+            ? facturaInicial.detalles.map((d) => ({
+                codigo_interno: d.codigo_principal || 'PROD001',
+                codigo_adicional: d.codigo_auxiliar || '',
+                descripcion: d.descripcion || '',
+                cantidad: parseFloat(d.cantidad) || 1,
+            }))
+            : [itemVacio()],
     });
 
-    // Estado para controlar el tiempo transcurrido durante la petición
-    const [elapsedSeconds, setElapsedSeconds] = useState(0);
-
-    useEffect(() => {
-        let interval = null;
-        if (processing) {
-            setElapsedSeconds(0);
-            interval = setInterval(() => {
-                setElapsedSeconds((prev) => prev + 1);
-            }, 1000);
-        } else {
-            setElapsedSeconds(0);
-        }
-        return () => clearInterval(interval);
-    }, [processing]);
-
-    const getLoadingMessage = () => {
-        if (elapsedSeconds < 5) {
-            return 'Generando XML, firmando digitalmente y enviando al SRI...';
-        } else if (elapsedSeconds < 12) {
-            return 'El servidor del SRI está respondiendo con lentitud. Por favor no cierres la página...';
-        } else {
-            return 'El portal del SRI presenta un alto tráfico en este momento. Continuamos procesando la autorización...';
-        }
-    };
-
     const handleAddDetalle = () => {
-        setData('detalles', [
-            ...data.detalles,
-            {
-                codigo_interno: '',
-                codigo_adicional: '',
-                descripcion: '',
-                cantidad: 1,
-            },
-        ]);
+        setData('detalles', [...data.detalles, itemVacio()]);
     };
 
     const handleRemoveDetalle = (index) => {
-        const updatedDetalles = data.detalles.filter((_, i) => i !== index);
-        setData('detalles', updatedDetalles);
+        setData('detalles', data.detalles.filter((_, i) => i !== index));
     };
 
     const handleDetalleChange = (index, field, value) => {
-        const updatedDetalles = [...data.detalles];
-        updatedDetalles[index][field] = value;
-        setData('detalles', updatedDetalles);
+        const updated = [...data.detalles];
+        updated[index][field] = value;
+        setData('detalles', updated);
     };
 
+    // Alterna libremente entre modo automático (con factura) y modo manual (sin factura)
     const handleSeleccionarComprobante = (e) => {
         const compId = e.target.value;
         const comp = comprobantes.find((c) => String(c.id) === String(compId));
 
         if (comp) {
+            const cli = clientes.find((c) => String(c.id) === String(comp.cliente_id));
+            const detallesFactura = comp.detalles?.length > 0
+                ? comp.detalles.map((d) => ({
+                    codigo_interno: d.codigo_principal || 'PROD001',
+                    codigo_adicional: d.codigo_auxiliar || '',
+                    descripcion: d.descripcion || '',
+                    cantidad: parseFloat(d.cantidad) || 1,
+                }))
+                : data.detalles;
+
             setData((prev) => ({
                 ...prev,
                 comprobante_id: compId,
                 cliente_id: comp.cliente_id || prev.cliente_id,
+                dir_destinatario: cli?.direccion || comp.cliente?.direccion || prev.dir_destinatario,
                 num_doc_sustento: `${String(comp.establecimiento).padStart(3, '0')}-${String(comp.punto_emision).padStart(3, '0')}-${String(comp.secuencial).padStart(9, '0')}`,
                 num_aut_doc_sustento: comp.clave_acceso || '',
                 fecha_emision_doc_sustento: comp.fecha_emision || '',
+                detalles: detallesFactura,
             }));
         } else {
+            // Vuelve a modo manual limpiando solo los datos vinculados a la factura previa
             setData((prev) => ({
                 ...prev,
                 comprobante_id: '',
@@ -155,6 +157,8 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
             }));
         }
     };
+
+    const maxLenId = data.tipo_identificacion_transportista === '04' ? 13 : data.tipo_identificacion_transportista === '05' ? 10 : 20;
 
     const handleSubmit = (e) => {
         e.preventDefault();
@@ -169,29 +173,14 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                     <span className="grid size-10 place-items-center rounded-xl bg-secondary text-primary">
                         <Truck className="size-5" />
                     </span>
-                    <h2 className="text-xl font-semibold leading-tight text-primary">Emitir Guía de Remisión</h2>
+                    <div>
+                        <h2 className="text-xl font-semibold leading-tight text-primary">Emitir Guía de Remisión</h2>
+                        <p className="text-xs text-muted-foreground">Sustento de traslado de mercadería (Comprobante 06)</p>
+                    </div>
                 </div>
             }
         >
             <Head title="Crear Guía de Remisión" />
-
-            {/* Overlay de Carga Modal */}
-            {processing && (
-                <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/60 backdrop-blur-xs p-4 text-center">
-                    <div className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-white p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-                        <div className="flex justify-center">
-                            <Loader2 className="size-12 animate-spin text-primary" />
-                        </div>
-                        <h3 className="text-lg font-semibold text-primary">Procesando Guía de Remisión</h3>
-                        <p className="text-sm text-gray-600 transition-all duration-300">
-                            {getLoadingMessage()}
-                        </p>
-                        <div className="text-xs font-mono text-gray-400">
-                            Tiempo transcurrido: {elapsedSeconds}s
-                        </div>
-                    </div>
-                </div>
-            )}
 
             <div className="min-h-screen bg-secondary/40 py-10">
                 <div className="mx-auto max-w-7xl space-y-6 sm:px-6 lg:px-8">
@@ -203,18 +192,18 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                     )}
 
                     <form onSubmit={handleSubmit} className="space-y-6">
-                        {/* 1. Cabecera del Comprobante y Emisor */}
+                        {/* 1. Cabecera y Vinculación Opcional con Factura */}
                         <Card className="gap-0 overflow-hidden border-border/60 py-0 shadow-sm">
                             <CardHeader className="gap-1 bg-primary px-6 py-4 text-primary-foreground">
                                 <CardTitle className="flex items-center gap-2 text-base">
                                     <FileText className="size-5 text-border" />
-                                    Datos de la Guía y Emisor
+                                    Numeración y Factura Asociada
                                 </CardTitle>
                                 <CardDescription className="text-primary-foreground/80">
-                                    Configura la numeración oficial y fecha de emisión.
+                                    Selecciona una factura para autocompletar o déjalo vacío para ingreso manual.
                                 </CardDescription>
                             </CardHeader>
-                            <CardContent className="p-6">
+                            <CardContent className="p-6 space-y-5">
                                 <div className="grid grid-cols-1 gap-5 md:grid-cols-5">
                                     <div className="space-y-2 md:col-span-2">
                                         <Label className="text-primary">Emisor</Label>
@@ -249,7 +238,7 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                         <Label className="text-primary">Establecimiento</Label>
                                         <Input
                                             type="text"
-                                            maxLength="3"
+                                            maxLength={3}
                                             className="text-primary font-mono text-center"
                                             value={data.establecimiento}
                                             onChange={(e) => setData('establecimiento', e.target.value)}
@@ -261,7 +250,7 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                         <Label className="text-primary">Punto Emisión</Label>
                                         <Input
                                             type="text"
-                                            maxLength="3"
+                                            maxLength={3}
                                             className="text-primary font-mono text-center"
                                             value={data.punto_emision}
                                             onChange={(e) => setData('punto_emision', e.target.value)}
@@ -274,12 +263,32 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                         <Input
                                             type="text"
                                             readOnly
-                                            maxLength="9"
-                                            className="text-primary font-mono text-center"
+                                            className="bg-secondary/40 text-primary font-mono text-center"
                                             value={data.secuencial}
-                                            onChange={(e) => setData('secuencial', e.target.value)}
-                                            required
                                         />
+                                    </div>
+                                </div>
+
+                                <div className="rounded-xl border border-primary/20 bg-secondary/30 p-4">
+                                    <Label className="mb-2 flex items-center gap-1.5 text-primary">
+                                        <Sparkles className="size-4 text-primary" />
+                                        Autocompletar desde Factura Emitida (Opcional)
+                                    </Label>
+                                    <div className="relative">
+                                        <FileText className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-border" />
+                                        <select
+                                            className={selectClass}
+                                            value={data.comprobante_id}
+                                            onChange={handleSeleccionarComprobante}
+                                        >
+                                            <option value="">-- Traslado sin factura previa (Ingreso manual) --</option>
+                                            {comprobantes.map((c) => (
+                                                <option key={c.id} value={c.id}>
+                                                    Factura {c.establecimiento}-{c.punto_emision}-{c.secuencial} — {c.cliente?.razon_social || ''} ({c.fecha_emision})
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-border" />
                                     </div>
                                 </div>
                             </CardContent>
@@ -290,11 +299,8 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                             <CardHeader className="gap-1 bg-primary px-6 py-4 text-primary-foreground">
                                 <CardTitle className="flex items-center gap-2 text-base">
                                     <Truck className="size-5 text-border" />
-                                    Datos del Transportista y Traslado
+                                    Transportista y Vigencia del Traslado
                                 </CardTitle>
-                                <CardDescription className="text-primary-foreground/80">
-                                    Información del conductor, vehículo, vigencia y punto de partida.
-                                </CardDescription>
                             </CardHeader>
                             <CardContent className="p-6 space-y-5">
                                 <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
@@ -308,8 +314,8 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                                 onChange={(e) => setData('tipo_identificacion_transportista', e.target.value)}
                                                 required
                                             >
-                                                <option value="04">RUC</option>
-                                                <option value="05">Cédula</option>
+                                                <option value="04">RUC (13 dígitos)</option>
+                                                <option value="05">Cédula (10 dígitos)</option>
                                                 <option value="06">Pasaporte</option>
                                             </select>
                                             <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-border" />
@@ -317,22 +323,30 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label className="text-primary">Identificación Transportista</Label>
+                                        <div className="flex justify-between">
+                                            <Label className="text-primary">Identificación Transportista</Label>
+                                            {data.tipo_identificacion_transportista !== '06' && (
+                                                <span className="font-mono text-xs text-muted-foreground">
+                                                    {data.identificacion_transportista.length}/{maxLenId}
+                                                </span>
+                                            )}
+                                        </div>
                                         <Input
                                             type="text"
+                                            maxLength={maxLenId}
                                             className="text-primary font-mono"
                                             value={data.identificacion_transportista}
-                                            onChange={(e) => setData('identificacion_transportista', e.target.value)}
+                                            onChange={(e) => setData('identificacion_transportista', e.target.value.trim())}
                                             placeholder="1712345678001"
                                             required
                                         />
                                         {errors.identificacion_transportista && (
-                                            <span className="text-sm text-destructive">{errors.identificacion_transportista}</span>
+                                            <span className="text-xs text-destructive">{errors.identificacion_transportista}</span>
                                         )}
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label className="text-primary">Razón Social Transportista</Label>
+                                        <Label className="text-primary">Razón Social / Nombre Conductor</Label>
                                         <Input
                                             type="text"
                                             className="text-primary"
@@ -349,12 +363,14 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                         <Label className="text-primary">Placa del Vehículo</Label>
                                         <Input
                                             type="text"
+                                            maxLength={8}
                                             className="text-primary font-mono uppercase"
                                             value={data.placa}
-                                            onChange={(e) => setData('placa', e.target.value.toUpperCase())}
+                                            onChange={(e) => setData('placa', e.target.value.toUpperCase().replace(/\s+/g, ''))}
                                             placeholder="ABC-1234"
                                             required
                                         />
+                                        {errors.placa && <span className="text-xs text-destructive">{errors.placa}</span>}
                                     </div>
 
                                     <div className="space-y-2">
@@ -365,7 +381,14 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                                 type="date"
                                                 className="pl-9 text-primary"
                                                 value={data.fecha_inicio_transporte}
-                                                onChange={(e) => setData('fecha_inicio_transporte', e.target.value)}
+                                                onChange={(e) => {
+                                                    const nuevaInicio = e.target.value;
+                                                    setData((prev) => ({
+                                                        ...prev,
+                                                        fecha_inicio_transporte: nuevaInicio,
+                                                        fecha_fin_transporte: prev.fecha_fin_transporte < nuevaInicio ? nuevaInicio : prev.fecha_fin_transporte,
+                                                    }));
+                                                }}
                                                 required
                                             />
                                         </div>
@@ -377,6 +400,7 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                             <CalendarDays className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-border" />
                                             <Input
                                                 type="date"
+                                                min={data.fecha_inicio_transporte}
                                                 className="pl-9 text-primary"
                                                 value={data.fecha_fin_transporte}
                                                 onChange={(e) => setData('fecha_fin_transporte', e.target.value)}
@@ -395,7 +419,7 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                             className="pl-9 text-primary"
                                             value={data.dir_partida}
                                             onChange={(e) => setData('dir_partida', e.target.value)}
-                                            placeholder="Lugar de origen del cargamento"
+                                            placeholder="Bodega / Punto de origen"
                                             required
                                         />
                                     </div>
@@ -403,39 +427,16 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                             </CardContent>
                         </Card>
 
-                        {/* 3. Destinatario y Documento de Sustento */}
+                        {/* 3. Destinatario y Ruta */}
                         <Card className="gap-0 overflow-hidden border-border/60 py-0 shadow-sm">
                             <CardHeader className="gap-1 bg-primary px-6 py-4 text-primary-foreground">
                                 <CardTitle className="flex items-center gap-2 text-base">
                                     <MapPin className="size-5 text-border" />
-                                    Destinatario y Documento Sustento
+                                    Destinatario y Ruta de Entrega
                                 </CardTitle>
-                                <CardDescription className="text-primary-foreground/80">
-                                    Asigna el cliente receptor y la factura o documento de soporte.
-                                </CardDescription>
                             </CardHeader>
                             <CardContent className="p-6 space-y-5">
                                 <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                                    <div className="space-y-2">
-                                        <Label className="text-primary">Factura de Sustento (Opcional)</Label>
-                                        <div className="relative">
-                                            <FileText className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-border" />
-                                            <select
-                                                className={selectClass}
-                                                value={data.comprobante_id}
-                                                onChange={handleSeleccionarComprobante}
-                                            >
-                                                <option value="">-- Sin Factura Asociada --</option>
-                                                {comprobantes.map((c) => (
-                                                    <option key={c.id} value={c.id}>
-                                                        Factura {c.establecimiento}-{c.punto_emision}-{c.secuencial} ({c.fecha_emision})
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-border" />
-                                        </div>
-                                    </div>
-
                                     <div className="space-y-2">
                                         <Label className="text-primary">Destinatario / Cliente</Label>
                                         <div className="relative">
@@ -462,13 +463,9 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                             </select>
                                             <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-border" />
                                         </div>
-                                        {errors.cliente_id && (
-                                            <span className="text-sm text-destructive">{errors.cliente_id}</span>
-                                        )}
+                                        {errors.cliente_id && <span className="text-xs text-destructive">{errors.cliente_id}</span>}
                                     </div>
-                                </div>
 
-                                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                                     <div className="space-y-2">
                                         <Label className="text-primary">Dirección de Destino</Label>
                                         <Input
@@ -480,33 +477,18 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                             required
                                         />
                                     </div>
+                                </div>
 
-                                    <div className="space-y-2">
+                                <div className="grid grid-cols-1 gap-5 md:grid-cols-4">
+                                    <div className="space-y-2 md:col-span-2">
                                         <Label className="text-primary">Motivo del Traslado</Label>
                                         <Input
                                             type="text"
                                             className="text-primary"
                                             value={data.motivo_traslado}
                                             onChange={(e) => setData('motivo_traslado', e.target.value)}
-                                            placeholder="Venta, Consignación, Traslado interno, etc."
                                             required
                                         />
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-                                    <div className="space-y-2">
-                                        <Label className="text-primary">Ruta (Opcional)</Label>
-                                        <div className="relative">
-                                            <Route className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-border" />
-                                            <Input
-                                                type="text"
-                                                className="pl-9 text-primary"
-                                                value={data.ruta}
-                                                onChange={(e) => setData('ruta', e.target.value)}
-                                                placeholder="Ej: Quito - Guayaquil (Vía Aloag)"
-                                            />
-                                        </div>
                                     </div>
 
                                     <div className="space-y-2">
@@ -521,12 +503,26 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label className="text-primary">Fecha Emisión Sustento</Label>
+                                        <Label className="text-primary">Fecha Sustento</Label>
                                         <Input
                                             type="date"
                                             className="text-primary"
                                             value={data.fecha_emision_doc_sustento}
                                             onChange={(e) => setData('fecha_emision_doc_sustento', e.target.value)}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-2">
+                                    <Label className="text-primary">Ruta (Opcional)</Label>
+                                    <div className="relative">
+                                        <Route className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-border" />
+                                        <Input
+                                            type="text"
+                                            className="pl-9 text-primary"
+                                            value={data.ruta}
+                                            onChange={(e) => setData('ruta', e.target.value)}
+                                            placeholder="Ej: Pedro Carbo - Nobol - Guayaquil"
                                         />
                                     </div>
                                 </div>
@@ -538,11 +534,8 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                             <CardHeader className="gap-1 bg-primary px-6 py-4 text-primary-foreground">
                                 <CardTitle className="flex items-center gap-2 text-base">
                                     <Package className="size-5 text-border" />
-                                    Detalle de Bienes Transportados
+                                    Detalle de Bienes Transportados ({data.detalles.length})
                                 </CardTitle>
-                                <CardDescription className="text-primary-foreground/80">
-                                    Especifica la cantidad y descripción de los productos a movilizar.
-                                </CardDescription>
                             </CardHeader>
 
                             <Table>
@@ -588,6 +581,7 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                                 <Input
                                                     type="number"
                                                     step="0.000001"
+                                                    min="0.000001"
                                                     className={cellInput}
                                                     value={det.cantidad}
                                                     onChange={(e) => handleDetalleChange(index, 'cantidad', e.target.value)}
@@ -601,10 +595,9 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                                         variant="ghost"
                                                         size="icon"
                                                         onClick={() => handleRemoveDetalle(index)}
-                                                        aria-label="Quitar producto"
-                                                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                        className="text-destructive hover:bg-destructive/10"
                                                     >
-                                                        <Trash2 />
+                                                        <Trash2 className="size-4" />
                                                     </Button>
                                                 )}
                                             </TableCell>
@@ -621,22 +614,25 @@ export default function Create({ auth, emisores = [], clientes = [], comprobante
                                     size="sm"
                                     className="border border-border text-primary hover:bg-border/40"
                                 >
-                                    <Plus />
+                                    <Plus className="size-4" />
                                     Agregar Artículo
                                 </Button>
                             </div>
                         </Card>
 
-                        <div className="flex justify-end">
+                        <div className="flex justify-end gap-3">
+                            <Button type="button" variant="outline" onClick={() => window.history.back()} size="lg">
+                                Cancelar
+                            </Button>
                             <Button type="submit" disabled={processing} size="lg">
-                                {processing ? <Loader2 className="animate-spin" /> : <FileCheck2 />}
-                                {processing ? 'Procesando...' : 'Generar Guía de Remisión'}
+                                {processing ? <Loader2 className="size-5 animate-spin" /> : <FileCheck2 className="size-5" />}
+                                {processing ? 'Firmando y encolando...' : 'Emitir Guía de Remisión'}
                             </Button>
                         </div>
                     </form>
                 </div>
             </div>
-            <FlashMessages />
+
         </AuthenticatedLayout>
     );
 }

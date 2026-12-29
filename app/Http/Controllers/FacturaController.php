@@ -3,14 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Factura\StoreFacturaRequest;
-use App\Models\Cliente;
-use App\Services\CatalogosService;
 use App\Models\Comprobante;
-use App\Models\ImpuestoTarifa;
+use App\Services\CatalogosService;
 use App\Services\FacturaService;
+use App\Jobs\ProcesarComprobanteSriJob;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
-use Illuminate\Http\Request;
 
 class FacturaController extends Controller
 {
@@ -22,16 +22,16 @@ class FacturaController extends Controller
     /**
      * Muestra la lista de comprobantes generados.
      */
-   public function index(Request $request): Response
+    public function index(Request $request): Response
     {
         $comprobantes = Comprobante::with(['cliente', 'emisor'])
             ->when($request->search, function ($query, $search) {
                 $query->where('clave_acceso', 'like', "%{$search}%")
-                      ->orWhere('secuencial', 'like', "%{$search}%")
-                      ->orWhereHas('cliente', function ($q) use ($search) {
-                          $q->where('razon_social', 'like', "%{$search}%")
+                    ->orWhere('secuencial', 'like', "%{$search}%")
+                    ->orWhereHas('cliente', function ($q) use ($search) {
+                        $q->where('razon_social', 'like', "%{$search}%")
                             ->orWhere('identificacion', 'like', "%{$search}%");
-                      });
+                    });
             })
             ->when($request->estado, function ($query, $estado) {
                 $query->where('estado_sri', $estado);
@@ -59,14 +59,34 @@ class FacturaController extends Controller
      */
     public function store(StoreFacturaRequest $request)
     {
-       try {
+        try {
             $comprobante = $this->facturaService->crearYProcesarFactura($request->validated());
 
-           return redirect()->route('facturas.index')
-            ->with('success', 'Comprobante procesado con éxito.');
-    } catch (\Exception $e) {
-        return redirect()->back()
-            ->with('error', 'No se pudo completar el proceso: ' . $e->getMessage());
+            return redirect()->route('facturas.index')
+                ->with('success', 'Factura firmada y enviada a la cola de autorización del SRI..');
+        } catch (\Exception $e) {
+            return redirect()->back()
+                ->with('error', 'No se pudo completar el proceso: '.$e->getMessage());
+        }
     }
+
+   public function reintentarSri(Comprobante $comprobante)
+    {
+        if ($comprobante->estado_sri === 'AUTORIZADO') {
+            return back()->with('info', 'Este comprobante ya se encuentra autorizado.');
+        }
+
+        if (! $comprobante->xml_firmado_path || ! Storage::exists($comprobante->xml_firmado_path)) {
+            return back()->with('error', 'No se encontró el XML firmado en disco para reintentar este comprobante.');
+        }
+
+        $comprobante->update([
+            'estado_sri' => 'EN_COLA',
+            'mensajes_sri' => null,
+        ]);
+
+        ProcesarComprobanteSriJob::dispatch($comprobante);
+
+        return back()->with('info', 'Comprobante enviado nuevamente a la cola del SRI.');
     }
 }

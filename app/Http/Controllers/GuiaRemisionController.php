@@ -9,6 +9,7 @@ use App\Models\Emisor;
 use App\Models\GuiaRemision;
 use App\Services\GuiaRemisionService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -29,32 +30,55 @@ class GuiaRemisionController extends Controller
         ]);
     }
 
-    public function create(): Response
-{
-    $emisor = Emisor::first();
-    $siguienteSecuencial = '000000001';
+    public function create(Request $request): Response
+    {
+        $emisor = Emisor::first();
+        $siguienteSecuencial = '000000001';
+        $facturaId = $request->query('factura');
 
-    if ($emisor) {
-        $ultimo = GuiaRemision::where('emisor_id', $emisor->id)
-            ->where('establecimiento', $emisor->codigo_establecimiento ?? '001')
-            ->where('punto_emision', $emisor->punto_emision ?? '001')
-            ->max('secuencial');
+        if ($emisor) {
+            $ultimo = GuiaRemision::where('emisor_id', $emisor->id)
+                ->where('establecimiento', $emisor->codigo_establecimiento ?? '001')
+                ->where('punto_emision', $emisor->punto_emision ?? '001')
+                ->max('secuencial');
 
-        $siguienteSecuencial = str_pad(((int) $ultimo) + 1, 9, '0', STR_PAD_LEFT);
-    }
+            $siguienteSecuencial = str_pad(((int) $ultimo) + 1, 9, '0', STR_PAD_LEFT);
+        }
 
-    return Inertia::render('GuiasRemision/Create', [
-        'emisores' => Emisor::select('id', 'razon_social', 'ruc', 'codigo_establecimiento', 'punto_emision', 'dir_matriz')->get(),
-        'clientes' => Cliente::select('id', 'razon_social', 'identificacion', 'direccion')->get(),
-        'siguienteSecuencial' => $siguienteSecuencial,
-        'comprobantes' => Comprobante::where('tipo_comprobante', '01')
+        $comprobantes = Comprobante::with([
+            'cliente:id,razon_social,identificacion,direccion',
+            'detalles',
+        ])
+            ->where('tipo_comprobante', '01')
             ->where('estado_sri', 'AUTORIZADO')
-            ->select('id', 'establecimiento', 'punto_emision', 'secuencial', 'clave_acceso', 'fecha_emision', 'cliente_id')
+            ->select('id', 'emisor_id', 'establecimiento', 'punto_emision', 'secuencial', 'clave_acceso', 'fecha_emision', 'cliente_id')
             ->latest()
             ->take(50)
-            ->get(),
-    ]);
-}
+            ->get();
+
+        // Si viene ?factura=ID en la URL y no estaba en las últimas 50, la incluimos
+        if ($facturaId && ! $comprobantes->contains('id', (int) $facturaId)) {
+            $facturaSolicitada = Comprobante::with([
+                'cliente:id,razon_social,identificacion,direccion',
+                'detalles',
+            ])
+                ->where('tipo_comprobante', '01')
+                ->select('id', 'emisor_id', 'establecimiento', 'punto_emision', 'secuencial', 'clave_acceso', 'fecha_emision', 'cliente_id')
+                ->find($facturaId);
+
+            if ($facturaSolicitada) {
+                $comprobantes->prepend($facturaSolicitada);
+            }
+        }
+
+        return Inertia::render('GuiasRemision/Create', [
+            'emisores' => Emisor::select('id', 'razon_social', 'ruc', 'codigo_establecimiento', 'punto_emision', 'dir_matriz')->get(),
+            'clientes' => Cliente::select('id', 'razon_social', 'identificacion', 'direccion')->get(),
+            'siguienteSecuencial' => $siguienteSecuencial,
+            'comprobantes' => $comprobantes,
+            'facturaId' => $facturaId,
+        ]);
+    }
 
     public function store(StoreGuiaRemisionRequest $request): RedirectResponse
     {
@@ -77,17 +101,16 @@ class GuiaRemisionController extends Controller
 
     public function procesarSri(GuiaRemision $guia): RedirectResponse
     {
+        if ($guia->estado_sri === 'AUTORIZADO') {
+            return back()->with('success', 'Esta Guía de Remisión ya se encuentra autorizada.');
+        }
+
         try {
-            $resultado = $this->guiaService->procesarSri($guia);
+            $this->guiaService->encolarParaSri($guia);
 
-            if ($resultado['exito']) {
-                return back()->with('success', 'Guía de Remisión Autorizada con Éxito por el SRI.');
-            }
-
-            return back()->with('error', 'El SRI devolvió o rechazó la Guía de Remisión. Revisa el historial de mensajes.');
-
+            return back()->with('info', 'Guía de Remisión enviada a la cola del SRI.');
         } catch (\Throwable $e) {
-            return back()->with('error', "Error en el procesamiento SRI: {$e->getMessage()}");
+            return back()->with('error', "Error al encolar la guía: {$e->getMessage()}");
         }
     }
 }

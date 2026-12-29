@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\ProcesarComprobanteSriJob;
 use App\Models\Comprobante;
 use App\Models\Emisor;
 use App\Models\ImpuestoTarifa;
@@ -134,28 +135,32 @@ class FacturaService
             $comprobante->update([
                 'xml_generado_path' => $xmlPath,
                 'xml_firmado_path' => $xmlFirmadoPath,
+                'estado_sri' => 'EN_COLA',// Marcamos como EN_COLA para indicar que está listo para ser procesado por el Job
             ]);
 
-            // 8. Enviar a Recepción del SRI (Se pasa en Base64)
-           $resRecepcion = $this->sriService->enviarComprobante($xmlFirmado, $emisor->ambiente);
-            if ($resRecepcion['estado'] !== 'RECIBIDA') {
-                $comprobante->update([
-                    'estado_sri' => 'DEVUELTA',
-                    'mensajes_sri' => json_encode($resRecepcion['errores'], JSON_UNESCAPED_UNICODE),
-                ]);
+            // Despachamos el Job solo cuando la transacción de BD se haya confirmado (afterCommit)
+            ProcesarComprobanteSriJob::dispatch($comprobante)->afterCommit();
 
-                return $comprobante;
-            }
+            // 8. Enviar a Recepción del SRI (Se pasa en Base64) se comentó porque ahora lo hace el Job ProcesarComprobanteSriJob
+            // $resRecepcion = $this->sriService->enviarComprobante($xmlFirmado, $emisor->ambiente);
+            // if ($resRecepcion['estado'] !== 'RECIBIDA') {
+            //  $comprobante->update([
+            //    'estado_sri' => 'DEVUELTA',
+            //  'mensajes_sri' => json_encode($resRecepcion['errores'], JSON_UNESCAPED_UNICODE),
+            // ]);
+
+            // return $comprobante;
+            // }
 
             // 9. Consultar Autorización en el SRI
-            $resAutorizacion = $this->sriService->autorizarComprobante($claveAcceso, $emisor->ambiente);
+            //   $resAutorizacion = $this->sriService->autorizarComprobante($claveAcceso, $emisor->ambiente);
 
-            $comprobante->update([
-                'estado_sri' => $resAutorizacion['estado'],
-               
-                'fecha_autorizacion' => $resAutorizacion['fechaAutorizacion'] ?? null,
-                'mensajes_sri' => json_encode($resAutorizacion['errores'] ?? [], JSON_UNESCAPED_UNICODE),
-            ]);
+            //   $comprobante->update([
+            //      'estado_sri' => $resAutorizacion['estado'],
+
+            //      'fecha_autorizacion' => $resAutorizacion['fechaAutorizacion'] ?? null,
+            //      'mensajes_sri' => json_encode($resAutorizacion['errores'] ?? [], JSON_UNESCAPED_UNICODE),
+            //  ]);
 
             return $comprobante;
         });

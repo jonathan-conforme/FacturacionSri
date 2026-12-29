@@ -10,6 +10,7 @@ use App\Services\Xml\XmlNotaDebitoBuilder;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use App\Jobs\ProcesarComprobanteSriJob;
 
 class NotaDebitoService
 {
@@ -95,6 +96,8 @@ class NotaDebitoService
 
     public function procesarSri(Comprobante $comprobante): void
     {
+        $password = null;
+
         try {
             $emisor = $comprobante->emisor;
 
@@ -103,19 +106,19 @@ class NotaDebitoService
                 throw new \Exception('El emisor no tiene configurada la ruta del archivo de firma digital (.p12).');
             }
 
-            $p12Fullpath = match (true) {
-                file_exists($p12Relativo) => $p12Relativo,
-                file_exists(storage_path('app/' . $p12Relativo)) => storage_path('app/' . $p12Relativo),
-                file_exists(storage_path('app/private/' . $p12Relativo)) => storage_path('app/private/' . $p12Relativo),
-                default => null,
-            };
+            $p12Fullpath = Storage::exists($p12Relativo)
+                ? Storage::path($p12Relativo)
+                : (file_exists($p12Relativo) ? $p12Relativo : null);
 
-            if (! $p12Fullpath) {
+            if (! $p12Fullpath || ! file_exists($p12Fullpath)) {
                 throw new \Exception("No se encontró el archivo .p12 en storage: {$p12Relativo}");
             }
 
-            $p12Password = $emisor->clave_p12;
-            if (empty($p12Password)) {
+            $password = ! empty($emisor->p12_password)
+                ? decrypt($emisor->p12_password)
+                : $emisor->clave_p12;
+
+            if (empty($password)) {
                 throw new \Exception('La contraseña de la firma .p12 está vacía.');
             }
 
@@ -125,37 +128,25 @@ class NotaDebitoService
             Storage::put($relXmlGenerado, $xmlString);
 
             // 2. Firmar XML y guardar en disco
-            $xmlFirmado = $this->signatureService->firmarXml($xmlString, $p12Fullpath, $p12Password);
+            $xmlFirmado = $this->signatureService->firmarXml($xmlString, $p12Fullpath, $password);
             $relXmlFirmado = "sri/xml_firmados/{$comprobante->clave_acceso}_firmado.xml";
             Storage::put($relXmlFirmado, $xmlFirmado);
 
-            // Guardar rutas físicas en la base de datos
+            // 3. Guardar rutas y despachar a la cola
             $comprobante->update([
                 'xml_generado_path' => $relXmlGenerado,
                 'xml_firmado_path' => $relXmlFirmado,
+                'estado_sri' => 'EN_COLA',
             ]);
 
-            // 3. Transmitir a Recepción SRI
-            $resRecepcion = $this->sriService->enviarComprobante($xmlFirmado, (string) ($emisor->ambiente ?? '1'));
+            ProcesarComprobanteSriJob::dispatch($comprobante);
 
-            if ($resRecepcion['estado'] === 'RECIBIDA') {
-                $resAutorizacion = $this->sriService->autorizarComprobante($comprobante->clave_acceso, (string) ($emisor->ambiente ?? '1'));
-
-                $comprobante->update([
-                    'estado_sri' => $resAutorizacion['estado'],
-                    'fecha_autorizacion' => $resAutorizacion['fechaAutorizacion'] ?? null,
-                    'mensajes_sri' => json_encode($resAutorizacion['errores'] ?? []),
-                ]);
-            } else {
-                $comprobante->update([
-                    'estado_sri' => 'DEVUELTA',
-                    'mensajes_sri' => json_encode($resRecepcion['errores'] ?? []),
-                ]);
-            }
         } catch (\Exception $e) {
+            $mensaje = $password ? str_replace($password, '********', $e->getMessage()) : $e->getMessage();
+
             $comprobante->update([
                 'estado_sri' => 'ERROR',
-                'mensajes_sri' => json_encode([$e->getMessage()]),
+                'mensajes_sri' => json_encode([$mensaje], JSON_UNESCAPED_UNICODE),
             ]);
         }
     }

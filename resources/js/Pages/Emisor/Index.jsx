@@ -1,8 +1,6 @@
 import { useForm } from '@inertiajs/react';
-import FlashMessages from '@/Components/FlashMessages';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head } from '@inertiajs/react';
-
 import { Button } from '@/Components/ui/button';
 import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
@@ -311,7 +309,6 @@ export default function Index({ emisor }) {
                     </form>
                 </div>
             </div>
-            <FlashMessages />
         </AuthenticatedLayout>
     );
 }

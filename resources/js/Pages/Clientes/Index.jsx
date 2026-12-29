@@ -1,8 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import FlashMessages from '@/Components/FlashMessages';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
-
 import { Button } from '@/Components/ui/button';
 import { Input } from '@/Components/ui/input';
 import { Badge } from '@/Components/ui/badge';
@@ -259,7 +257,6 @@ export default function Index({ auth, clientes }) {
                     )}
                 </div>
             </div>
-            <FlashMessages />
         </AuthenticatedLayout>
     );
 }

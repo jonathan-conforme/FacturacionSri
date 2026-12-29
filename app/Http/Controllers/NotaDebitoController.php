@@ -39,7 +39,7 @@ class NotaDebitoController extends Controller
 
         return Inertia::render('NotasDebito/Create', [
             'factura' => $facturaData,
-            'tarifasIva' => $tarifasIva, 
+            'tarifasIva' => $tarifasIva,
         ]);
     }
 
@@ -47,7 +47,7 @@ class NotaDebitoController extends Controller
     {
         $comprobante = $this->notaDebitoService->crear($request->validated());
 
-        return redirect()->route('comprobantes.index')
+        return redirect()->route('facturas.index')
             ->with('success', 'Nota de Débito generada exitosamente.');
     }
 }

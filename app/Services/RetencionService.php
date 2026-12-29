@@ -1,14 +1,25 @@
 <?php
+
 namespace App\Services;
 
+use App\Models\Cliente;
 use App\Models\Comprobante;
+use App\Models\ConceptoRetencion;
 use App\Models\Emisor;
+use App\Models\FormaPago;
+use App\Models\ImpuestoTarifa;
+use App\Models\SustentoTributario;
+use App\Models\TipoComprobante;
 use App\Services\Sri\SignatureService;
 use App\Services\Sri\SriService;
 use App\Services\Xml\XmlRetencionBuilder;
 use Carbon\Carbon;
+use Exception;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Throwable;
 
 class RetencionService
 {
@@ -18,19 +29,103 @@ class RetencionService
         protected XmlRetencionBuilder $xmlBuilder
     ) {}
 
+    public function listarPaginado(int $porPagina = 10): LengthAwarePaginator
+    {
+        return Comprobante::with(['cliente', 'emisor'])
+            ->where('tipo_comprobante', '07')
+            ->latest()
+            ->paginate($porPagina);
+    }
+
+    public function obtenerDatosFormulario(?int $facturaId = null): array
+    {
+        return [
+            'proveedores' => Cliente::orderBy('razon_social')->get(),
+            'emisores' => Emisor::all(),
+            'catalogos' => $this->obtenerCatalogosTributarios(),
+            'facturaSustento' => $facturaId ? $this->obtenerFacturaSustento($facturaId) : null,
+        ];
+    }
+
+    public function obtenerCatalogosTributarios(): array
+    {
+        return [
+            'sustentos' => SustentoTributario::activos()->get(),
+            'tiposDocumento' => TipoComprobante::where('activo', true)
+                ->whereNotIn('codigo', ['04', '06', '07'])
+                ->orderBy('codigo')
+                ->get(),
+            'tarifasIva' => ImpuestoTarifa::where('activo', true)
+                ->where('codigo_impuesto', '2')
+                ->orderByDesc('porcentaje')
+                ->get(),
+            'formasPago' => FormaPago::activos()->get(),
+            'conceptosRetencion' => ConceptoRetencion::activos()
+                ->get()
+                ->groupBy('codigo_impuesto'),
+        ];
+    }
+
+    public function obtenerFacturaSustento(int $facturaId): ?array
+    {
+        $factura = Comprobante::with('cliente')->find($facturaId);
+
+        if (! $factura) {
+            return null;
+        }
+
+        return [
+            'cliente_id' => $factura->cliente_id,
+            'cod_doc' => $factura->tipo_comprobante,
+            'establecimiento' => $factura->establecimiento,
+            'punto_emision' => $factura->punto_emision,
+            'secuencial' => $factura->secuencial,
+            'fecha_emision' => optional($factura->fecha_emision)->format('Y-m-d') ?? $factura->fecha_emision,
+            'clave_acceso' => $factura->clave_acceso,
+            'subtotal_sin_impuestos' => $factura->total_sin_impuestos,
+            'valor_iva' => $factura->monto_iva,
+            'importe_total' => $factura->importe_total,
+        ];
+    }
+
+    public function construirMensajeResultado(Comprobante $comprobante): array
+    {
+        if ($comprobante->estado_sri === 'AUTORIZADO') {
+            return [
+                'type' => 'success',
+                'text' => "Retención {$comprobante->establecimiento}-{$comprobante->punto_emision}-{$comprobante->secuencial} AUTORIZADA por el SRI.",
+            ];
+        }
+
+        $errores = json_decode((string) $comprobante->mensajes_sri, true) ?? [];
+        $detalleError = 'Revisar log de mensajes SRI.';
+
+        if (is_array($errores) && count($errores) > 0) {
+            $detalleError = is_array($errores[0])
+                ? ($errores[0]['mensaje'] ?? json_encode($errores[0]))
+                : (string) $errores[0];
+        }
+
+        return [
+            'type' => 'warning',
+            'text' => "Estado SRI: {$comprobante->estado_sri}. {$detalleError}",
+        ];
+    }
+
     public function crear(array $data): Comprobante
     {
         $comprobante = DB::transaction(function () use ($data) {
             $emisor = Emisor::findOrFail($data['emisor_id']);
 
-          $establecimiento = $emisor->codigo_establecimiento
-    ?? $emisor->establecimiento
-    ?? $data['establecimiento']
-    ?? '001';
+            $establecimiento = $emisor->codigo_establecimiento
+                ?? $emisor->establecimiento
+                ?? $data['establecimiento']
+                ?? '001';
 
-$puntoEmision = $emisor->punto_emision
-    ?? $data['punto_emision']
-    ?? '001';
+            $puntoEmision = $emisor->punto_emision
+                ?? $data['punto_emision']
+                ?? '001';
+
             $ultimoSecuencial = Comprobante::where('emisor_id', $emisor->id)
                 ->where('establecimiento', $establecimiento)
                 ->where('punto_emision', $puntoEmision)
@@ -45,7 +140,6 @@ $puntoEmision = $emisor->punto_emision
             $fechaFormateada = Carbon::parse($fechaEmision)->format('dmY');
             $codigoNumerico = str_pad((string) random_int(1, 99999999), 8, '0', STR_PAD_LEFT);
 
-            // Generación de la Clave de Acceso (Tipo 07)
             $claveAcceso = $this->sriService->generarClaveAcceso(
                 $fechaFormateada,
                 '07',
@@ -57,18 +151,23 @@ $puntoEmision = $emisor->punto_emision
                 $codigoNumerico
             );
 
-            // Cálculos de Totales
-            $totalBaseImponible = array_reduce($data['detalles'], fn($acc, $d) => $acc + (float)$d['base_imponible'], 0.0);
-            $totalRetenido = array_reduce($data['detalles'], function ($acc, $d) {
-                $valor = isset($d['valor_retenido'])
-                    ? (float)$d['valor_retenido']
-                    : round((float)$d['base_imponible'] * ((float)$d['porcentaje_retener'] / 100), 2);
-                return $acc + $valor;
-            }, 0.0);
+            $totalBaseImponible = 0.0;
+            $totalRetenido = 0.0;
+
+            foreach ($data['docs_sustento'] as $doc) {
+                foreach ($doc['retenciones'] as $ret) {
+                    $base = (float) $ret['base_imponible'];
+                    $valorRet = round($base * ((float) $ret['porcentaje_retener'] / 100), 2);
+                    $totalBaseImponible += $base;
+                    $totalRetenido += $valorRet;
+                }
+            }
+
+            $esAutorretencion = (bool) ($data['es_autorretencion'] ?? false);
 
             $comprobante = Comprobante::create([
                 'emisor_id' => $emisor->id,
-                'cliente_id' => $data['cliente_id'], // Sujeto retenido
+                'cliente_id' => $esAutorretencion ? null : ($data['cliente_id'] ?? null),
                 'tipo_comprobante' => '07',
                 'establecimiento' => $establecimiento,
                 'punto_emision' => $puntoEmision,
@@ -76,28 +175,48 @@ $puntoEmision = $emisor->punto_emision
                 'clave_acceso' => $claveAcceso,
                 'fecha_emision' => $fechaEmision,
                 'periodo_fiscal' => $periodoFiscal,
-                'total_sin_impuestos' => $totalBaseImponible,
+                'total_sin_impuestos' => round($totalBaseImponible, 2),
                 'subtotal_15' => 0.00,
                 'subtotal_0' => 0.00,
                 'monto_iva' => 0.00,
-                'importe_total' => $totalRetenido,
+                'importe_total' => round($totalRetenido, 2),
                 'estado_sri' => 'PENDIENTE',
+                'metadata_ats' => [
+                    'version_xml' => '2.0.0',
+                    'es_autorretencion' => $esAutorretencion,
+                    'parte_rel' => $data['parte_rel'] ?? 'NO',
+                    'tipo_sujeto_retenido' => $data['tipo_sujeto_retenido'] ?? '02',
+                    'docs_sustento' => $data['docs_sustento'],
+                    'info_adicional' => $data['info_adicional'] ?? [],
+                ],
             ]);
 
-            foreach ($data['detalles'] as $detalle) {
-                $valorRet = round(((float)$detalle['base_imponible'] * (float)$detalle['porcentaje_retener']) / 100, 2);
+            foreach ($data['docs_sustento'] as $doc) {
+                $numDocLimpio = preg_replace('/\D/', '', $doc['num_doc_sustento']);
 
-                $comprobante->retencionDetalles()->create([
-                    'cod_sustento' => $detalle['cod_sustento'] ?? '01',
-                    'cod_doc_sustento' => $detalle['cod_doc_sustento'] ?? '01',
-                    'num_doc_sustento' => $detalle['num_doc_sustento'],
-                    'fecha_emision_doc_sustento' => $detalle['fecha_emision_doc_sustento'],
-                    'codigo_impuesto' => $detalle['codigo_impuesto'],
-                    'codigo_retencion' => $detalle['codigo_retencion'],
-                    'base_imponible' => $detalle['base_imponible'],
-                    'porcentaje_retener' => $detalle['porcentaje_retener'],
-                    'valor_retenido' => $valorRet,
-                ]);
+                foreach ($doc['retenciones'] as $ret) {
+                    $valorRet = round(((float) $ret['base_imponible'] * (float) $ret['porcentaje_retener']) / 100, 2);
+
+                    $comprobante->retencionDetalles()->create([
+                        'cod_sustento' => $doc['cod_sustento'] ?? '01',
+                        'cod_doc_sustento' => $doc['cod_doc_sustento'] ?? '01',
+                        'num_doc_sustento' => str_pad($numDocLimpio, 15, '0', STR_PAD_LEFT),
+                        'fecha_emision_doc_sustento' => $doc['fecha_emision_doc_sustento'],
+                        'num_aut_doc_sustento' => $doc['num_aut_doc_sustento'] ?? null,
+                        'pago_loc_ext' => $doc['pago_loc_ext'] ?? '01',
+                        'total_sin_impuestos_sustento' => $doc['total_sin_impuestos'],
+                        'codigo_porcentaje_iva_sustento' => $doc['codigo_porcentaje_iva'],
+                        'tarifa_iva_sustento' => $doc['tarifa_iva'],
+                        'valor_iva_sustento' => $doc['valor_iva_sustento'],
+                        'importe_total_sustento' => $doc['importe_total'],
+                        'forma_pago_sustento' => $doc['forma_pago'] ?? '20',
+                        'codigo_impuesto' => $ret['codigo_impuesto'],
+                        'codigo_retencion' => $ret['codigo_retencion'],
+                        'base_imponible' => $ret['base_imponible'],
+                        'porcentaje_retener' => $ret['porcentaje_retener'],
+                        'valor_retenido' => $valorRet,
+                    ]);
+                }
             }
 
             return $comprobante;
@@ -115,7 +234,7 @@ $puntoEmision = $emisor->punto_emision
 
             $p12Relativo = $emisor->p12_path ?? $emisor->firma_p12_path ?? $emisor->firma_path;
             if (! $p12Relativo) {
-                throw new \Exception('El emisor no tiene configurada la ruta del archivo de firma digital (.p12).');
+                throw new Exception('El emisor no tiene configurada la ruta del archivo de firma digital (.p12).');
             }
 
             $p12Fullpath = match (true) {
@@ -126,20 +245,30 @@ $puntoEmision = $emisor->punto_emision
             };
 
             if (! $p12Fullpath) {
-                throw new \Exception("No se encontró el archivo .p12 en storage: {$p12Relativo}");
+                throw new Exception("No se encontró el archivo .p12 en storage: {$p12Relativo}");
             }
 
-            $p12Password = $emisor->clave_p12;
-            if (empty($p12Password)) {
-                throw new \Exception('La contraseña de la firma .p12 está vacía.');
-            }
+            $rawPassword = $emisor->p12_password ?? $emisor->clave_p12;
+if (empty($rawPassword)) {
+    throw new Exception('La contraseña de la firma .p12 está vacía.');
+}
 
-            // 1. Generar XML sin firmar y guardar en disco
-            $xmlString = $this->xmlBuilder->build($comprobante);
+try {
+    $p12Password = decrypt($rawPassword);
+} catch (Throwable) {
+    try {
+        $p12Password = Crypt::decryptString($rawPassword);
+    } catch (Throwable) {
+        $p12Password = $rawPassword;
+    }
+}
+
+            // 1. Generar XML Retención v2.0.0 sin firmar
+            $xmlString = $this->xmlBuilder->build($comprobante->load(['emisor', 'cliente', 'retencionDetalles']));
             $relXmlGenerado = "sri/xml_generados/{$comprobante->clave_acceso}.xml";
             Storage::put($relXmlGenerado, $xmlString);
 
-            // 2. Firmar XML mediante SignatureService
+            // 2. Firmar XML XAdES-BES
             $xmlFirmado = $this->signatureService->firmarXml($xmlString, $p12Fullpath, $p12Password);
             $relXmlFirmado = "sri/xml_firmados/{$comprobante->clave_acceso}_firmado.xml";
             Storage::put($relXmlFirmado, $xmlFirmado);
@@ -149,14 +278,21 @@ $puntoEmision = $emisor->punto_emision
                 'xml_firmado_path' => $relXmlFirmado,
             ]);
 
-            // 3. Transmitir al SOAP SRI
-            $resRecepcion = $this->sriService->enviarComprobante($xmlFirmado, (string) ($emisor->ambiente ?? '1'));
+            // 3. Transmitir a Recepción y Autorización SRI
+            $ambiente = (string) ($emisor->ambiente ?? '1');
+            $resRecepcion = $this->sriService->enviarComprobante($xmlFirmado, $ambiente);
 
-            if ($resRecepcion['estado'] === 'RECIBIDA') {
-                $resAutorizacion = $this->sriService->autorizarComprobante($comprobante->clave_acceso, (string) ($emisor->ambiente ?? '1'));
+            if (($resRecepcion['estado'] ?? '') === 'RECIBIDA') {
+                sleep(2);
+                $resAutorizacion = $this->sriService->autorizarComprobante($comprobante->clave_acceso, $ambiente);
+
+                if (in_array($resAutorizacion['estado'] ?? '', ['EN PROCESAMIENTO', 'PPR'], true)) {
+                    sleep(3);
+                    $resAutorizacion = $this->sriService->autorizarComprobante($comprobante->clave_acceso, $ambiente);
+                }
 
                 $comprobante->update([
-                    'estado_sri' => $resAutorizacion['estado'],
+                    'estado_sri' => $resAutorizacion['estado'] ?? 'PENDIENTE',
                     'fecha_autorizacion' => $resAutorizacion['fechaAutorizacion'] ?? null,
                     'mensajes_sri' => json_encode($resAutorizacion['errores'] ?? []),
                 ]);
@@ -166,7 +302,7 @@ $puntoEmision = $emisor->punto_emision
                     'mensajes_sri' => json_encode($resRecepcion['errores'] ?? []),
                 ]);
             }
-        } catch (\Exception $e) {
+        } catch (Exception $e) {
             $comprobante->update([
                 'estado_sri' => 'ERROR',
                 'mensajes_sri' => json_encode([$e->getMessage()]),

@@ -78,7 +78,6 @@ class SriService
     public function enviarComprobante(string $xml, string $ambiente = '1'): array
     {
 
-        set_time_limit(120);
         ini_set('default_socket_timeout', '90');
 
         try {
@@ -100,7 +99,7 @@ class SriService
             }
         } catch (Exception $e) {
             return [
-                'estado' => 'DEVUELTA',
+                'estado' => 'ERROR_SOAP',
                 'errores' => ['Error SOAP Recepción: '.$e->getMessage()],
             ];
         }
@@ -108,11 +107,14 @@ class SriService
 
     public function autorizarComprobante(string $claveAcceso, string $ambiente = '1'): array
     {
-        set_time_limit(120);
         ini_set('default_socket_timeout', '90');
 
         try {
-            $client = new SoapClient($this->urls[$ambiente]['autorizacion'], ['trace' => 1, 'exceptions' => true]);
+            $client = new SoapClient($this->urls[$ambiente]['autorizacion'], [
+                'trace' => 1,
+                'connection_timeout' => 15,
+                'exceptions' => true]);
+
             $response = $client->autorizacionComprobante(['claveAccesoComprobante' => $claveAcceso]);
 
             $autorizaciones = $response->RespuestaAutorizacionComprobante->autorizaciones->autorizacion ?? null;

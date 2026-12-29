@@ -1,0 +1,102 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Services\Sri\SriService;
+use Carbon\Carbon;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Storage;
+
+
+
+class ProcesarComprobanteSriJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries = 5;
+    public int $timeout = 120;
+    public array $backoff = [10, 30, 60, 120];
+
+    // Acepta tanto Comprobante como GuiaRemision
+    public function __construct(public Model $comprobante) {}
+
+    public function handle(SriService $sriService): void
+    {
+        $this->comprobante->load('emisor');
+        $emisor = $this->comprobante->emisor;
+        $ambiente = (string) ($emisor->ambiente ?? '1');
+
+        if ($this->comprobante->estado_sri === 'AUTORIZADO') {
+            return;
+        }
+
+        if (! $this->comprobante->xml_firmado_path || ! Storage::exists($this->comprobante->xml_firmado_path)) {
+            $this->comprobante->update([
+                'estado_sri' => 'ERROR',
+                'mensajes_sri' => json_encode(['No se encontró el archivo XML firmado en disco.'], JSON_UNESCAPED_UNICODE),
+            ]);
+            return;
+        }
+
+        $xmlFirmado = Storage::get($this->comprobante->xml_firmado_path);
+
+        // 1. Recepción SRI
+        $resRecepcion = $sriService->enviarComprobante($xmlFirmado, $ambiente);
+
+        if ($resRecepcion['estado'] === 'ERROR_SOAP') {
+            throw new \Exception($resRecepcion['errores'][0] ?? 'Error de conexión SOAP en Recepción SRI.');
+        }
+
+        if ($resRecepcion['estado'] !== 'RECIBIDA') {
+            $this->comprobante->update([
+                'estado_sri' => 'DEVUELTA',
+                'mensajes_sri' => json_encode($resRecepcion['errores'], JSON_UNESCAPED_UNICODE),
+            ]);
+            return;
+        }
+
+        // 2. Autorización SRI
+        $resAutorizacion = null;
+        for ($i = 1; $i <= 3; $i++) {
+            $resAutorizacion = $sriService->autorizarComprobante($this->comprobante->clave_acceso, $ambiente);
+
+            if ($resAutorizacion['estado'] === 'ERROR_SOAP') {
+                throw new \Exception($resAutorizacion['errores'][0] ?? 'Error de conexión SOAP en Autorización SRI.');
+            }
+
+            $sinRespuesta = str_starts_with($resAutorizacion['errores'][0] ?? '', 'Sin respuesta');
+            if (! $sinRespuesta) {
+                break;
+            }
+            sleep(2);
+        }
+
+        $this->comprobante->update([
+            'estado_sri' => $resAutorizacion['estado'],
+            'fecha_autorizacion' => isset($resAutorizacion['fechaAutorizacion'])
+                ? Carbon::parse($resAutorizacion['fechaAutorizacion'])
+                    ->setTimezone(config('app.timezone'))
+                    ->toDateTimeString()
+                : null,
+            'mensajes_sri' => json_encode($resAutorizacion['errores'] ?? [], JSON_UNESCAPED_UNICODE),
+        ]);
+
+
+
+        // Opcional: Aquí mismo podrías despachar otro Job para generar el PDF RIDE y enviarlo por correo
+        // if ($resAutorizacion['estado'] === 'AUTORIZADO') { ... }
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        $this->comprobante->update([
+            'estado_sri' => 'ERROR',
+            'mensajes_sri' => json_encode([$exception->getMessage()], JSON_UNESCAPED_UNICODE),
+        ]);
+    }
+}

@@ -1,8 +1,6 @@
-import React, { useMemo, useState, useEffect } from 'react';
-import FlashMessages from '@/Components/FlashMessages';
+import React, { useMemo, useState,useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, useForm, Link } from '@inertiajs/react';
-
 import { Button } from '@/Components/ui/button';
 import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
@@ -31,9 +29,8 @@ const hoyLocal = () => new Date().toLocaleDateString('en-CA');
 
 const Th = ({ children, className = '', right = false }) => (
     <TableHead
-        className={`h-11 px-4 text-xs font-semibold uppercase tracking-wider text-primary-foreground ${
-            right ? 'text-right' : 'text-left'
-        } ${className}`}
+        className={`h-11 px-4 text-xs font-semibold uppercase tracking-wider text-primary-foreground ${right ? 'text-right' : 'text-left'
+            } ${className}`}
     >
         {children}
     </TableHead>
@@ -292,9 +289,8 @@ export default function Create({ auth, factura }) {
                                             return (
                                                 <TableRow
                                                     key={d.id}
-                                                    className={`border-secondary transition-colors ${
-                                                        !estaActiva ? 'bg-secondary/20 text-muted-foreground' : ''
-                                                    }`}
+                                                    className={`border-secondary transition-colors ${!estaActiva ? 'bg-secondary/20 text-muted-foreground' : ''
+                                                        }`}
                                                 >
                                                     <TableCell className="p-4 text-center">
                                                         <input
@@ -358,11 +354,11 @@ export default function Create({ auth, factura }) {
                             <Button className="cursor-pointer" type="button" variant="outline" onClick={() => window.history.back()} size="lg">
                                 Cancelar
                             </Button>
-                            <Button type="submit" disabled={processing} size="lg" className="cursor-pointer" >
+                            <Button type="submit" disabled={processing} size="lg" className="cursor-pointer">
                                 {processing ? (
                                     <span className="flex items-center gap-2">
                                         <Loader2 className="size-5 animate-spin" />
-                                        <span>Transmitiendo...</span>
+                                        <span>Guardando y encolando...</span>
                                     </span>
                                 ) : (
                                     <span className="flex items-center gap-2">
@@ -375,7 +371,6 @@ export default function Create({ auth, factura }) {
                     </form>
                 </div>
             </div>
-            <FlashMessages />
         </AuthenticatedLayout>
     );
 }

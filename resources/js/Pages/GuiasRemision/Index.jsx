@@ -1,8 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import FlashMessages from '@/Components/FlashMessages';
 import { Head, Link, router } from '@inertiajs/react';
-
 import { Button } from '@/Components/ui/button';
 import { Badge } from '@/Components/ui/badge';
 import { Card } from '@/Components/ui/card';
@@ -16,14 +14,17 @@ import {
 } from '@/Components/ui/table';
 
 import {
+    AlertCircle,
     CalendarDays,
     CheckCircle2,
     Clock,
     Eye,
     FileText,
     Inbox,
+    Loader2,
     Plus,
-    Send,
+    RefreshCw,
+    RotateCcw,
     Truck,
     UserRound,
 } from 'lucide-react';
@@ -37,32 +38,85 @@ const Th = ({ icon: Icon, children, center = false }) => (
     </TableHead>
 );
 
+const ActionTooltip = ({ label, children }) => (
+    <div className="group/tip relative inline-flex">
+        {children}
+        <span
+            role="tooltip"
+            className="pointer-events-none absolute bottom-full right-0 z-30 mb-2 hidden whitespace-nowrap rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white shadow-md group-hover/tip:block"
+        >
+            {label}
+            <span className="absolute -bottom-1 right-3 size-2 rotate-45 bg-slate-900" />
+        </span>
+    </div>
+);
+
 export default function Index({ auth, guias }) {
     const [loadingId, setLoadingId] = useState(null);
+    const [intentosPolling, setIntentosPolling] = useState(0);
+    const MAX_INTENTOS = 12;
 
-    const handleEnviarSri = (id) => {
+    const hayPendientes = guias.data.some((g) =>
+        ['EN_COLA', 'CREADO', 'RECIBIDA'].includes(g.estado_sri)
+    );
+
+    useEffect(() => {
+        if (!hayPendientes) setIntentosPolling(0);
+    }, [hayPendientes]);
+
+    useEffect(() => {
+        if (!hayPendientes || intentosPolling >= MAX_INTENTOS) return;
+
+        const interval = setInterval(() => {
+            if (document.hidden) return;
+            setIntentosPolling((prev) => prev + 1);
+            router.reload({ only: ['guias'], preserveState: true, preserveScroll: true });
+        }, 5000);
+
+        return () => clearInterval(interval);
+    }, [hayPendientes, intentosPolling]);
+
+    const handleReintentarSri = (id) => {
         setLoadingId(id);
+        setIntentosPolling(0);
         router.post(
             route('guias.procesarSri', id),
             {},
-            {
-                onFinish: () => setLoadingId(null),
-            }
+            { onFinish: () => setLoadingId(null) }
         );
     };
 
     const getEstadoBadge = (estadoSri) => {
-        const styles = {
-            AUTORIZADO: 'border-primary bg-primary text-primary-foreground',
-            DEVUELTA: 'border-destructive/40 bg-destructive/10 text-destructive',
-            CREADO: 'border-border bg-secondary text-primary',
-            RECHAZADO: 'border-destructive/40 bg-destructive/10 text-destructive',
-        };
-        return (
-            <Badge variant="outline" className={`rounded-full px-2.5 py-1 text-xs font-semibold ${styles[estadoSri] || styles.CREADO}`}>
-                {estadoSri || 'CREADO'}
-            </Badge>
-        );
+        switch (estadoSri) {
+            case 'AUTORIZADO':
+                return (
+                    <Badge variant="outline" className="gap-1.5 rounded-full border-emerald-600/30 bg-emerald-50 text-emerald-700 px-2.5 py-1 text-xs font-semibold">
+                        <CheckCircle2 className="size-3.5" /> AUTORIZADO
+                    </Badge>
+                );
+            case 'EN_COLA':
+            case 'RECIBIDA':
+                return (
+                    <Badge variant="outline" className="gap-1.5 rounded-full border-amber-500/40 bg-amber-50 text-amber-700 px-2.5 py-1 text-xs font-semibold">
+                        <Loader2 className="size-3.5 animate-spin" /> {estadoSri}
+                    </Badge>
+                );
+            case 'DEVUELTA':
+            case 'NO AUTORIZADO':
+            case 'NO_AUTORIZADO':
+            case 'ERROR':
+                return (
+                    <Badge variant="outline" className="gap-1.5 rounded-full border-destructive/40 bg-destructive/10 text-destructive px-2.5 py-1 text-xs font-semibold">
+                        <AlertCircle className="size-3.5" /> {estadoSri}
+                    </Badge>
+                );
+            default:
+                return (
+                    <Badge variant="outline" className="gap-1.5 rounded-full border-border bg-secondary text-primary px-2.5 py-1 text-xs font-semibold">
+                        <Clock className="size-3.5" /> {estadoSri || 'CREADO'}
+                    </Badge>
+                );
+        }
     };
 
     return (
@@ -76,12 +130,28 @@ export default function Index({ auth, guias }) {
                         </span>
                         <h2 className="text-xl font-semibold text-primary">Guías de Remisión</h2>
                     </div>
-                    <Button asChild>
-                        <Link href={route('guias.create')}>
-                            <Plus className="size-4" />
-                            Nueva Guía
-                        </Link>
-                    </Button>
+                    <div className="flex items-center gap-2">
+                        {hayPendientes && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => {
+                                    setIntentosPolling(0);
+                                    router.reload({ only: ['guias'], preserveState: true, preserveScroll: true });
+                                }}
+                                className="gap-2 text-primary"
+                            >
+                                <RefreshCw className={`size-4 ${intentosPolling < MAX_INTENTOS ? 'animate-spin' : ''}`} />
+                                {intentosPolling >= MAX_INTENTOS ? 'Consultar estado' : 'Sincronizando...'}
+                            </Button>
+                        )}
+                        <Button asChild>
+                            <Link href={route('guias.create')}>
+                                <Plus className="size-4" />
+                                Nueva Guía
+                            </Link>
+                        </Button>
+                    </div>
                 </div>
             }
         >
@@ -113,55 +183,78 @@ export default function Index({ auth, guias }) {
                                     </TableRow>
                                 )}
 
-                                {guias.data.map((g) => (
-                                    <TableRow key={g.id} className="border-secondary">
-                                        <TableCell className="px-4 py-3 font-mono font-medium text-primary">
-                                            {g.establecimiento}-{g.punto_emision}-{g.secuencial}
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3 text-primary">
-                                            <div>{g.razon_social_transportista}</div>
-                                            <span className="font-mono text-xs font-bold text-muted-foreground">
-                                                PLACA: {g.placa}
-                                            </span>
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3 text-primary">
-                                            {g.cliente?.razon_social || 'N/A'}
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3 text-xs text-primary">
-                                            {g.fecha_inicio_transporte} ➔ {g.fecha_fin_transporte}
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3">
-                                            {getEstadoBadge(g.estado_sri)}
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3 text-center">
-                                            <div className="flex items-center justify-center gap-2">
-                                                <Button asChild variant="secondary" size="sm" className="border border-border text-primary hover:bg-border/40">
-                                                    <Link href={route('guias.show', g.id)}>
-                                                        <Eye className="size-3.5" />
-                                                        Ver
-                                                    </Link>
-                                                </Button>
+                                {guias.data.map((g) => {
+                                    const puedeReintentar = ['DEVUELTA', 'NO AUTORIZADO', 'NO_AUTORIZADO', 'ERROR', 'CREADO'].includes(g.estado_sri);
+                                    const estaEncolando = loadingId === g.id;
 
-                                                {g.estado_sri !== 'AUTORIZADO' && (
-                                                    <Button
-                                                        size="sm"
-                                                        onClick={() => handleEnviarSri(g.id)}
-                                                        disabled={loadingId === g.id}
-                                                    >
-                                                        <Send className="size-3.5" />
-                                                        {loadingId === g.id ? 'Enviando...' : 'Enviar SRI'}
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
+                                    return (
+                                        <TableRow key={g.id} className="border-secondary">
+                                            <TableCell className="px-4 py-3 font-mono font-medium text-primary">
+                                                {g.establecimiento}-{g.punto_emision}-{g.secuencial}
+                                            </TableCell>
+                                            <TableCell className="px-4 py-3 text-primary">
+                                                <div>{g.razon_social_transportista}</div>
+                                                <span className="font-mono text-xs font-bold text-muted-foreground">
+                                                    PLACA: {g.placa}
+                                                </span>
+                                            </TableCell>
+                                            <TableCell className="px-4 py-3 text-primary">
+                                                {g.cliente?.razon_social || 'N/A'}
+                                            </TableCell>
+                                            <TableCell className="px-4 py-3 text-xs text-primary">
+                                                {g.fecha_inicio_transporte} ➔ {g.fecha_fin_transporte}
+                                            </TableCell>
+                                            <TableCell className="px-4 py-3">
+                                                {getEstadoBadge(g.estado_sri)}
+                                            </TableCell>
+                                            <TableCell className="px-4 py-3 text-center">
+                                                <div className="inline-flex items-center justify-center gap-1.5">
+                                                    <ActionTooltip label="Ver detalle de guía">
+                                                        <Button
+                                                            asChild
+                                                            size="icon"
+                                                            variant="outline"
+                                                            className="size-8 border-border/80 bg-white text-primary hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                                                        >
+                                                            <Link
+                                                                href={route('guias.show', g.id)}
+                                                                aria-label="Ver detalle de guía"
+                                                            >
+                                                                <Eye className="size-4" />
+                                                            </Link>
+                                                        </Button>
+                                                    </ActionTooltip>
+
+                                                    {puedeReintentar && (
+                                                        <ActionTooltip label={estaEncolando ? 'Encolando...' : 'Reintentar envío SRI'}>
+                                                            <Button
+                                                                type="button"
+                                                                size="icon"
+                                                                variant="outline"
+                                                                aria-label="Reintentar envío SRI"
+                                                                onClick={() => handleReintentarSri(g.id)}
+                                                                disabled={estaEncolando}
+                                                                className="size-8 border-amber-500/40 bg-amber-50/60 text-amber-700 hover:bg-amber-100 hover:text-amber-800"
+                                                            >
+                                                                {estaEncolando ? (
+                                                                    <Loader2 className="size-4 animate-spin" />
+                                                                ) : (
+                                                                    <RotateCcw className="size-4" />
+                                                                )}
+                                                            </Button>
+                                                        </ActionTooltip>
+                                                    )}
+                                                </div>
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
                             </TableBody>
                         </Table>
                     </Card>
                 </div>
             </div>
-            <FlashMessages />
+
         </AuthenticatedLayout>
     );
 }

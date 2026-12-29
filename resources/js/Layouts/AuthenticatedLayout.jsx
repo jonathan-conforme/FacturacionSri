@@ -1,7 +1,7 @@
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import { Link, usePage } from '@inertiajs/react';
 import { useState } from 'react';
-
+import FlashMessages from '@/Components/FlashMessages';
 import {
     FilePlus2,
     Landmark,
@@ -202,6 +202,8 @@ const user = auth?.user;
 
                 <main>{children}</main>
             </div>
+            <FlashMessages />
         </div>
+
     );
 }

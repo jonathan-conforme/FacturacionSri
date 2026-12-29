@@ -34,6 +34,10 @@ Route::middleware('auth')->group(function () {
     // Facturas
     Route::resource('facturas', FacturaController::class);
 
+    //comprobantes
+    Route::post('/comprobantes/{comprobante}/reintentar-sri', [FacturaController::class, 'reintentarSri'])
+    ->name('comprobantes.reintentarSri');
+
     // Clientes
     Route::resource('clientes', ClienteController::class);
 
@@ -42,10 +46,9 @@ Route::middleware('auth')->group(function () {
 
     //NotaCredito
     Route::resource('notas-credito', NotaCreditoController::class);
-    });
 
-    //notadebito
-    Route::get('/notas-debito/crear{factura?}', [NotaDebitoController::class, 'create'])->name('notas-debito.create');
+     //notadebito
+    Route::get('/notas-debito/crear/{factura?}', [NotaDebitoController::class, 'create'])->name('notas-debito.create');
     Route::post('/notas-debito', [NotaDebitoController::class, 'store'])->name('notas-debito.store');
 
     //GuiaRemision
@@ -54,5 +57,8 @@ Route::middleware('auth')->group(function () {
 
     //Retencion
     Route::resource('retenciones', RetencionController::class);
+    });
+
+
 
 require __DIR__.'/auth.php';

@@ -1,10 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import FlashMessages from '@/Components/FlashMessages';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 
 import { Button } from '@/Components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/Components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/Components/ui/card';
 import {
     Table,
     TableBody,
@@ -16,77 +15,78 @@ import {
 
 import {
     AlertTriangle,
+    ArrowLeft,
     CheckCircle2,
-    Clock,
-    FileText,
     Loader2,
     MapPin,
     Package,
-    Send,
+    RotateCcw,
     Truck,
 } from 'lucide-react';
 
 export default function Show({ auth, guia }) {
     const [processing, setProcessing] = useState(false);
-    const [elapsedSeconds, setElapsedSeconds] = useState(0);
+    const [intentos, setIntentos] = useState(0);
+
+    const enProceso = ['EN_COLA', 'RECIBIDA'].includes(guia.estado_sri);
 
     useEffect(() => {
-        let interval = null;
-        if (processing) {
-            setElapsedSeconds(0);
-            interval = setInterval(() => {
-                setElapsedSeconds((prev) => prev + 1);
-            }, 1000);
-        } else {
-            setElapsedSeconds(0);
-        }
-        return () => clearInterval(interval);
-    }, [processing]);
+        if (!enProceso || intentos >= 12) return;
 
-    const handleProcesarSri = () => {
+        const interval = setInterval(() => {
+            if (document.hidden) return;
+            setIntentos((prev) => prev + 1);
+            router.reload({ only: ['guia'], preserveState: true, preserveScroll: true });
+        }, 5000);
+
+        return () => clearInterval(interval);
+    }, [enProceso, intentos]);
+
+    const handleReintentarSri = () => {
         setProcessing(true);
+        setIntentos(0);
         router.post(
             route('guias.procesarSri', guia.id),
             {},
-            {
-                onFinish: () => setProcessing(false),
-            }
+            { onFinish: () => setProcessing(false) }
         );
     };
+
+    // Parsear mensajes JSON del SRI para mostrarlos limpios
+    const mensajesLista = (() => {
+        if (!guia.mensajes_sri) return [];
+        try {
+            const parsed = JSON.parse(guia.mensajes_sri);
+            return Array.isArray(parsed) ? parsed : [String(parsed)];
+        } catch {
+            return [guia.mensajes_sri];
+        }
+    })();
+
+    const puedeReintentar = ['DEVUELTA', 'NO AUTORIZADO', 'ERROR', 'CREADO'].includes(guia.estado_sri);
 
     return (
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <div className="flex items-center gap-3">
-                    <span className="grid size-10 place-items-center rounded-xl bg-secondary text-primary">
-                        <Truck className="size-5" />
-                    </span>
-                    <h2 className="text-xl font-semibold leading-tight text-primary">
-                        Guía de Remisión N° {guia.establecimiento}-{guia.punto_emision}-{guia.secuencial}
-                    </h2>
+                <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                        <span className="grid size-10 place-items-center rounded-xl bg-secondary text-primary">
+                            <Truck className="size-5" />
+                        </span>
+                        <h2 className="text-xl font-semibold leading-tight text-primary">
+                            Guía N° {guia.establecimiento}-{guia.punto_emision}-{guia.secuencial}
+                        </h2>
+                    </div>
+                    <Button asChild variant="outline">
+                        <Link href={route('guias.index')}>
+                            <ArrowLeft className="size-4" /> Volver al listado
+                        </Link>
+                    </Button>
                 </div>
             }
         >
             <Head title={`Guía ${guia.establecimiento}-${guia.punto_emision}-${guia.secuencial}`} />
-
-            {/* Overlay Modal SRI */}
-            {processing && (
-                <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/60 backdrop-blur-xs p-4 text-center">
-                    <div className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-white p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-                        <div className="flex justify-center">
-                            <Loader2 className="size-12 animate-spin text-primary" />
-                        </div>
-                        <h3 className="text-lg font-semibold text-primary">Transmitiendo al SRI</h3>
-                        <p className="text-sm text-gray-600">
-                            Generando XML, firmando y conectando con WebServices...
-                        </p>
-                        <div className="text-xs font-mono text-gray-400">
-                            Tiempo transcurrido: {elapsedSeconds}s
-                        </div>
-                    </div>
-                </div>
-            )}
 
             <div className="min-h-screen bg-secondary/40 py-10">
                 <div className="mx-auto max-w-7xl space-y-6 sm:px-6 lg:px-8">
@@ -99,42 +99,44 @@ export default function Show({ auth, guia }) {
                                     <span
                                         className={`inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-xs font-semibold ${
                                             guia.estado_sri === 'AUTORIZADO'
-                                                ? 'bg-green-100 text-green-800'
-                                                : guia.estado_sri === 'CREADO'
-                                                ? 'bg-yellow-100 text-yellow-800'
+                                                ? 'bg-emerald-100 text-emerald-800'
+                                                : enProceso
+                                                ? 'bg-amber-100 text-amber-800'
                                                 : 'bg-red-100 text-red-800'
                                         }`}
                                     >
                                         {guia.estado_sri === 'AUTORIZADO' && <CheckCircle2 className="size-3.5" />}
-                                        {guia.estado_sri === 'CREADO' && <Clock className="size-3.5" />}
-                                        {['DEVUELTA', 'RECHAZADO'].includes(guia.estado_sri) && <AlertTriangle className="size-3.5" />}
+                                        {enProceso && <Loader2 className="size-3.5 animate-spin" />}
+                                        {puedeReintentar && <AlertTriangle className="size-3.5" />}
                                         {guia.estado_sri}
                                     </span>
                                 </div>
-                                <p className="font-mono text-xs text-gray-400">
-                                    Clave de Acceso: {guia.clave_acceso || 'Pendiente de generación'}
+                                <p className="font-mono text-xs text-gray-500">
+                                    Clave de Acceso: {guia.clave_acceso || 'Pendiente'}
                                 </p>
                             </div>
 
-                            {guia.estado_sri !== 'AUTORIZADO' && (
-                                <Button onClick={handleProcesarSri} disabled={processing} size="lg">
-                                    <Send />
-                                    Enviar / Procesar SRI
+                            {puedeReintentar && (
+                                <Button onClick={handleReintentarSri} disabled={processing} size="lg">
+                                    {processing ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />}
+                                    {processing ? 'Encolando...' : 'Reintentar Envío SRI'}
                                 </Button>
                             )}
                         </CardContent>
                     </Card>
 
-                    {/* Mensajes del SRI */}
-                    {guia.mensajes_sri && (
-                        <Card className="gap-0 border-border/60 bg-gray-900 py-0 shadow-sm">
-                            <CardContent className="p-4 font-mono text-xs text-green-400">
-                                <span className="block font-bold text-gray-400 mb-1 border-b border-gray-800 pb-1">
-                                    Respuesta WebService SRI:
-                                </span>
-                                <pre className="whitespace-pre-wrap">{guia.mensajes_sri}</pre>
-                            </CardContent>
-                        </Card>
+                    {/* Alertas legibles del SRI */}
+                    {mensajesLista.length > 0 && guia.estado_sri !== 'AUTORIZADO' && (
+                        <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-destructive space-y-1">
+                            <p className="flex items-center gap-2 text-sm font-semibold">
+                                <AlertTriangle className="size-4" /> Observaciones del SRI:
+                            </p>
+                            <ul className="list-disc pl-5 text-xs space-y-1">
+                                {mensajesLista.map((msg, i) => (
+                                    <li key={i}>{msg}</li>
+                                ))}
+                            </ul>
+                        </div>
                     )}
 
                     {/* Ficha de Transporte y Destino */}
@@ -201,7 +203,7 @@ export default function Show({ auth, guia }) {
                     </Card>
                 </div>
             </div>
-            <FlashMessages />
+
         </AuthenticatedLayout>
     );
 }

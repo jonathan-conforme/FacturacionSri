@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\ProcesarComprobanteSriJob;
 use App\Models\GuiaRemision;
 use App\Services\Sri\SignatureService;
 use App\Services\Sri\SriService;
@@ -18,10 +19,9 @@ class GuiaRemisionService
         protected SriService $sriService
     ) {}
 
-   public function crearGuia(array $data): GuiaRemision
+    public function crearGuia(array $data): GuiaRemision
     {
-        return DB::transaction(function () use ($data) {
-            // Calcular automáticamente el siguiente secuencial correlativo
+        $guia = DB::transaction(function () use ($data) {
             $ultimoSecuencial = GuiaRemision::where('emisor_id', $data['emisor_id'])
                 ->where('establecimiento', $data['establecimiento'])
                 ->where('punto_emision', $data['punto_emision'])
@@ -36,13 +36,13 @@ class GuiaRemisionService
                 'comprobante_id' => $data['comprobante_id'] ?? null,
                 'establecimiento' => $data['establecimiento'],
                 'punto_emision' => $data['punto_emision'],
-                'secuencial' => $siguienteSecuencial, // Asigna el correlativo automático
+                'secuencial' => $siguienteSecuencial,
                 'fecha_emision' => $data['fecha_emision'],
                 'dir_partida' => $data['dir_partida'],
                 'tipo_identificacion_transportista' => $data['tipo_identificacion_transportista'],
                 'identificacion_transportista' => $data['identificacion_transportista'],
                 'razon_social_transportista' => $data['razon_social_transportista'],
-                'placa' => $data['placa'],
+                'placa' => strtoupper(trim($data['placa'])),
                 'fecha_inicio_transporte' => $data['fecha_inicio_transporte'],
                 'fecha_fin_transporte' => $data['fecha_fin_transporte'],
                 'dir_destinatario' => $data['dir_destinatario'],
@@ -66,82 +66,67 @@ class GuiaRemisionService
 
             return $guia;
         });
+
+        // Firma y envía a la cola automáticamente al crear
+        $this->encolarParaSri($guia);
+
+        return $guia;
     }
 
-    public function procesarSri(GuiaRemision $guia): array
+    public function encolarParaSri(GuiaRemision $guia): void
     {
         $guia->load('emisor');
         $emisor = $guia->emisor;
+        $password = null;
 
-        // 1. Generar Clave de Acceso si no existe
-        if (empty($guia->clave_acceso)) {
-            $fechaEmision = Carbon::parse($guia->fecha_emision)->format('dmY');
-            $codigoNumerico = str_pad((string) random_int(1, 99999999), 8, '0', STR_PAD_LEFT);
+        try {
+            if (empty($guia->clave_acceso)) {
+                $fechaEmision = Carbon::parse($guia->fecha_emision)->format('dmY');
+                $codigoNumerico = str_pad((string) random_int(1, 99999999), 8, '0', STR_PAD_LEFT);
 
-            $guia->clave_acceso = $this->sriService->generarClaveAcceso(
-                $fechaEmision,
-                '06',
-                $emisor->ruc,
-                $emisor->ambiente,
-                str_pad($guia->establecimiento, 3, '0', STR_PAD_LEFT),
-                str_pad($guia->punto_emision, 3, '0', STR_PAD_LEFT),
-                str_pad($guia->secuencial, 9, '0', STR_PAD_LEFT),
-                $codigoNumerico
-            );
-            $guia->save();
-        }
+                $guia->clave_acceso = $this->sriService->generarClaveAcceso(
+                    $fechaEmision,
+                    '06',
+                    $emisor->ruc,
+                    (string) $emisor->ambiente,
+                    str_pad($guia->establecimiento, 3, '0', STR_PAD_LEFT),
+                    str_pad($guia->punto_emision, 3, '0', STR_PAD_LEFT),
+                    str_pad($guia->secuencial, 9, '0', STR_PAD_LEFT),
+                    $codigoNumerico
+                );
+            }
 
-        // 2. Generar XML y guardar archivo en disco
-        $xmlContent = $this->xmlBuilder->generarXml($guia);
-        $xmlGeneradoPath = "comprobantes/guias/generados/{$guia->clave_acceso}.xml";
-        Storage::put($xmlGeneradoPath, $xmlContent);
+            $xmlContent = $this->xmlBuilder->generarXml($guia);
+            $xmlGeneradoPath = "sri/xml_generados/{$guia->clave_acceso}.xml";
+            Storage::put($xmlGeneradoPath, $xmlContent);
 
-        $guia->update([
-            'xml_generado_path' => $xmlGeneradoPath,
-        ]);
+            $p12Path = Storage::path($emisor->p12_path);
+            if (! file_exists($p12Path)) {
+                throw new \Exception('El archivo de firma .p12 no existe en el servidor.');
+            }
 
-        // 3. Firmar XML mediante Firma Digital Java y guardar archivo firmado en disco
-        $p12Path = Storage::path($emisor->p12_path);
-        $p12Password = decrypt($emisor->p12_password);
-        $xmlFirmado = $this->signatureService->firmarXml($xmlContent, $p12Path, $p12Password);
+            $password = decrypt($emisor->p12_password);
+            $xmlFirmado = $this->signatureService->firmarXml($xmlContent, $p12Path, $password);
 
-        $xmlFirmadoPath = "comprobantes/guias/firmados/{$guia->clave_acceso}.xml";
-        Storage::put($xmlFirmadoPath, $xmlFirmado);
+            $xmlFirmadoPath = "sri/xml_firmados/{$guia->clave_acceso}_firmado.xml";
+            Storage::put($xmlFirmadoPath, $xmlFirmado);
 
-        $guia->update([
-            'xml_firmado_path' => $xmlFirmadoPath,
-        ]);
-
-        // 4. Recepción SOAP SRI
-        $resRecepcion = $this->sriService->enviarComprobante($xmlFirmado, $emisor->ambiente);
-
-        if ($resRecepcion['estado'] !== 'RECIBIDA') {
             $guia->update([
-                'estado_sri' => 'DEVUELTA',
-                'mensajes_sri' => json_encode($resRecepcion['errores']),
+                'clave_acceso' => $guia->clave_acceso,
+                'xml_generado_path' => $xmlGeneradoPath,
+                'xml_firmado_path' => $xmlFirmadoPath,
+                'estado_sri' => 'EN_COLA',
+                'mensajes_sri' => null,
             ]);
 
-            return ['exito' => false, 'estado' => 'DEVUELTA', 'errores' => $resRecepcion['errores']];
-        }
+            ProcesarComprobanteSriJob::dispatch($guia);
+        } catch (\Throwable $e) {
+            $mensaje = $password ? str_replace($password, '********', $e->getMessage()) : $e->getMessage();
 
-        // 5. Autorización SOAP SRI
-        $resAutorizacion = $this->sriService->autorizarComprobante($guia->clave_acceso, $emisor->ambiente);
-
-        if ($resAutorizacion['estado'] === 'AUTORIZADO') {
             $guia->update([
-                'estado_sri' => 'AUTORIZADO',
-                'fecha_autorizacion' => $resAutorizacion['fechaAutorizacion'],
-                'mensajes_sri' => 'Guía de remisión autorizada con éxito.',
+                'estado_sri' => 'ERROR',
+                'mensajes_sri' => json_encode([$mensaje], JSON_UNESCAPED_UNICODE),
             ]);
-
-            return ['exito' => true, 'estado' => 'AUTORIZADO', 'autorizacion' => $resAutorizacion];
         }
-
-        $guia->update([
-            'estado_sri' => $resAutorizacion['estado'],
-            'mensajes_sri' => json_encode($resAutorizacion['errores']),
-        ]);
-
-        return ['exito' => false, 'estado' => $resAutorizacion['estado'], 'errores' => $resAutorizacion['errores']];
     }
 }

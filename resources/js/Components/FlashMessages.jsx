@@ -1,41 +1,56 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { usePage } from '@inertiajs/react';
 import Swal from 'sweetalert2';
 
 export default function FlashMessages() {
-    const { flash, errors } = usePage().props;
+    const { flash } = usePage().props;
+    const ultimoMensajeRef = useRef(null);
 
     useEffect(() => {
-        // 1. Mensaje de Éxito
-        if (flash?.success) {
+        const tipo = flash?.error
+            ? 'error'
+            : flash?.warning
+              ? 'warning'
+              : flash?.info
+                ? 'info'
+                : flash?.success
+                  ? 'success'
+                  : null;
+
+        const texto = tipo ? flash[tipo] : null;
+
+        if (!texto) {
+            ultimoMensajeRef.current = null;
+            return;
+        }
+
+        const huella = `${tipo}:${texto}`;
+        if (ultimoMensajeRef.current === huella) return;
+        ultimoMensajeRef.current = huella;
+
+        // Avisos informativos / de cola salen como Toast discreto (no tapan la tabla)
+        if (tipo === 'info') {
             Swal.fire({
-                icon: 'success',
-                title: '¡Éxito!',
-                text: flash.success,
-                timer: 3000,
+                toast: true,
+                position: 'top-end',
+                icon: 'info',
+                title: texto,
                 showConfirmButton: false,
+                timer: 3500,
+                timerProgressBar: true,
             });
+            return;
         }
 
-        // 2. Mensaje de Error
-        if (flash?.error) {
-            Swal.fire({
-                icon: 'error',
-                title: 'Error',
-                text: flash.error,
-            });
-        }
+        // Éxito, advertencia o error
+        Swal.fire({
+            icon: tipo,
+            title: tipo === 'success' ? '¡Éxito!' : tipo === 'warning' ? 'Atención' : 'Error',
+            text: texto,
+            confirmButtonText: 'OK',
+            confirmButtonColor: '#1b4332',
+        });
+    }, [flash]);
 
-        // 3. Errores de Validación (cuando pones algo mal)
-        if (errors && Object.keys(errors).length > 0) {
-            const primerMensaje = Object.values(errors)[0];
-            Swal.fire({
-                icon: 'error',
-                title: 'Error de validación',
-                text: primerMensaje,
-            });
-        }
-    }, [flash, errors]);
-
-    return null; // Este componente no dibuja nada en HTML, solo ejecuta el efecto
+    return null;
 }

@@ -52,7 +52,7 @@ class NotaCreditoController extends Controller
             return redirect()->back()->with('success', 'Nota de crédito autorizada por el SRI.');
         }
 
-        return redirect()->back()->with(
+        return redirect()->route('facturas.index')->with(
             'error',
             "La nota de crédito quedó en estado {$nc->estado_sri}. Revisa el detalle en comprobantes emitidos."
         );

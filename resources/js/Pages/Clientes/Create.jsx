@@ -1,8 +1,6 @@
 import React from 'react';
-import FlashMessages from '@/Components/FlashMessages';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, useForm } from '@inertiajs/react';
-
 import { Button } from '@/Components/ui/button';
 import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
@@ -159,7 +157,6 @@ export default function Create({ auth, tiposIdentificacion }) {
                     </Card>
                 </div>
             </div>
-            <FlashMessages />
         </AuthenticatedLayout>
     );
 }
