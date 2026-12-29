@@ -52,7 +52,9 @@ class ProcesarComprobanteSriJob implements ShouldQueue
             throw new \Exception($resRecepcion['errores'][0] ?? 'Error de conexión SOAP en Recepción SRI.');
         }
 
-        if ($resRecepcion['estado'] !== 'RECIBIDA') {
+                $yaRegistrado = (bool) preg_grep('/^\[(43|70)\]/', $resRecepcion['errores']);
+
+        if ($resRecepcion['estado'] !== 'RECIBIDA' && ! $yaRegistrado) {
             $this->comprobante->update([
                 'estado_sri' => 'DEVUELTA',
                 'mensajes_sri' => json_encode($resRecepcion['errores'], JSON_UNESCAPED_UNICODE),
@@ -61,21 +63,23 @@ class ProcesarComprobanteSriJob implements ShouldQueue
         }
 
         // 2. Autorización SRI
-        $resAutorizacion = null;
-        for ($i = 1; $i <= 3; $i++) {
-            $resAutorizacion = $sriService->autorizarComprobante($this->comprobante->clave_acceso, $ambiente);
+        $resAutorizacion = $sriService->autorizarComprobante($this->comprobante->clave_acceso, $ambiente);
 
-            if ($resAutorizacion['estado'] === 'ERROR_SOAP') {
-                throw new \Exception($resAutorizacion['errores'][0] ?? 'Error de conexión SOAP en Autorización SRI.');
-            }
-
-            $sinRespuesta = str_starts_with($resAutorizacion['errores'][0] ?? '', 'Sin respuesta');
-            if (! $sinRespuesta) {
-                break;
-            }
-            sleep(2);
+        if ($resAutorizacion['estado'] === 'ERROR_SOAP') {
+            throw new \Exception($resAutorizacion['errores'][0] ?? 'Error de conexión SOAP en Autorización SRI.');
         }
 
+        $pendiente = $resAutorizacion['estado'] === 'EN PROCESO'
+            || str_starts_with($resAutorizacion['errores'][0] ?? '', 'Sin respuesta');
+
+        if ($pendiente) {
+            $this->comprobante->update(['estado_sri' => 'EN PROCESO']);
+
+            if ($this->attempts() < $this->tries) {
+                $this->release(60);
+            }
+            return;
+        }
         $this->comprobante->update([
             'estado_sri' => $resAutorizacion['estado'],
             'fecha_autorizacion' => isset($resAutorizacion['fechaAutorizacion'])

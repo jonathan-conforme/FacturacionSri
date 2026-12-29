@@ -67,8 +67,15 @@ class FacturaService
             $importeTotal = $totalSinImpuestos + $montoIva + $propina;
 
             // 2. Preparar correlativo y fecha
-            $secuencialNum = Comprobante::where('emisor_id', $emisor->id)->count() + 1;
-            $secuencial = str_pad($secuencialNum, 9, '0', STR_PAD_LEFT);
+                        $ultimoSecuencial = Comprobante::where('emisor_id', $emisor->id)
+                ->where('tipo_comprobante', '01')
+                ->where('establecimiento', $emisor->codigo_establecimiento)
+                ->where('punto_emision', $emisor->punto_emision)
+                ->orderByDesc('secuencial')
+                ->lockForUpdate()
+                ->value('secuencial');
+
+            $secuencial = str_pad((string) (((int) $ultimoSecuencial) + 1), 9, '0', STR_PAD_LEFT);
 
             $fechaEmision = Carbon::parse($data['fecha_emision']); // Convertimos a Carbon de forma segura
             $fechaFormateadaSRI = $fechaEmision->format('dmY');   // ddmmaaaa (Ej: 28092026)

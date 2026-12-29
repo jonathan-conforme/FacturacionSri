@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\ProcesarComprobanteSriJob;
 use App\Models\Cliente;
 use App\Models\Comprobante;
 use App\Models\ConceptoRetencion;
@@ -229,6 +230,8 @@ class RetencionService
 
     public function procesarSri(Comprobante $comprobante): void
     {
+        $p12Password = null;
+
         try {
             $emisor = $comprobante->emisor;
 
@@ -249,19 +252,19 @@ class RetencionService
             }
 
             $rawPassword = $emisor->p12_password ?? $emisor->clave_p12;
-if (empty($rawPassword)) {
-    throw new Exception('La contraseña de la firma .p12 está vacía.');
-}
+            if (empty($rawPassword)) {
+                throw new Exception('La contraseña de la firma .p12 está vacía.');
+            }
 
-try {
-    $p12Password = decrypt($rawPassword);
-} catch (Throwable) {
-    try {
-        $p12Password = Crypt::decryptString($rawPassword);
-    } catch (Throwable) {
-        $p12Password = $rawPassword;
-    }
-}
+            try {
+                $p12Password = decrypt($rawPassword);
+            } catch (Throwable) {
+                try {
+                    $p12Password = Crypt::decryptString($rawPassword);
+                } catch (Throwable) {
+                    $p12Password = $rawPassword;
+                }
+            }
 
             // 1. Generar XML Retención v2.0.0 sin firmar
             $xmlString = $this->xmlBuilder->build($comprobante->load(['emisor', 'cliente', 'retencionDetalles']));
@@ -276,36 +279,19 @@ try {
             $comprobante->update([
                 'xml_generado_path' => $relXmlGenerado,
                 'xml_firmado_path' => $relXmlFirmado,
+                'estado_sri' => 'EN_COLA',
             ]);
 
-            // 3. Transmitir a Recepción y Autorización SRI
-            $ambiente = (string) ($emisor->ambiente ?? '1');
-            $resRecepcion = $this->sriService->enviarComprobante($xmlFirmado, $ambiente);
+            // 3. El Job se encarga de la recepción y la autorización
+            ProcesarComprobanteSriJob::dispatch($comprobante);
+        } catch (Throwable $e) {
+            $mensaje = $p12Password
+                ? str_replace($p12Password, '********', $e->getMessage())
+                : $e->getMessage();
 
-            if (($resRecepcion['estado'] ?? '') === 'RECIBIDA') {
-                sleep(2);
-                $resAutorizacion = $this->sriService->autorizarComprobante($comprobante->clave_acceso, $ambiente);
-
-                if (in_array($resAutorizacion['estado'] ?? '', ['EN PROCESAMIENTO', 'PPR'], true)) {
-                    sleep(3);
-                    $resAutorizacion = $this->sriService->autorizarComprobante($comprobante->clave_acceso, $ambiente);
-                }
-
-                $comprobante->update([
-                    'estado_sri' => $resAutorizacion['estado'] ?? 'PENDIENTE',
-                    'fecha_autorizacion' => $resAutorizacion['fechaAutorizacion'] ?? null,
-                    'mensajes_sri' => json_encode($resAutorizacion['errores'] ?? []),
-                ]);
-            } else {
-                $comprobante->update([
-                    'estado_sri' => 'DEVUELTA',
-                    'mensajes_sri' => json_encode($resRecepcion['errores'] ?? []),
-                ]);
-            }
-        } catch (Exception $e) {
             $comprobante->update([
                 'estado_sri' => 'ERROR',
-                'mensajes_sri' => json_encode([$e->getMessage()]),
+                'mensajes_sri' => json_encode([$mensaje], JSON_UNESCAPED_UNICODE),
             ]);
         }
     }

@@ -3,7 +3,7 @@
 namespace App\Services\Sri;
 
 use Exception;
-use Symfony\Component\Process\Exception\ProcessFailedException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 class SignatureService
@@ -36,7 +36,7 @@ class SignatureService
             $process = new Process([
                 'java',
                 '-cp',
-                ".;{$libsPath}",
+                '.'.PATH_SEPARATOR.$libsPath,
                 $javaFilePath,
                 $tempInputPath,
                 $p12Path,
@@ -45,10 +45,17 @@ class SignatureService
             ]);
 
             $process->setTimeout(60);
-            $process->run();
+
+            try {
+                $process->run();
+            } catch (ProcessTimedOutException) {
+                throw new Exception('La firma del XML superó el tiempo de espera.');
+            }
 
             if (! $process->isSuccessful()) {
-                throw new ProcessFailedException($process);
+                $detalle = str_replace($p12Password, '***', $process->getErrorOutput());
+
+                throw new Exception("Error al firmar el XML: {$detalle}");
             }
 
             // 4. Obtener resultado firmado
