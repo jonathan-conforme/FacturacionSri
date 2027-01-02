@@ -49,9 +49,7 @@ class EnviarComprobanteSriJob implements ShouldQueue
             throw new \RuntimeException("No se encontró el XML del comprobante en {$disk}:{$xmlPath}");
         }
 
-        if (! Storage::disk($disk)->exists($pdfPath)) {
-            $pdfPath = $ridePdfService->generarYGuardar($comprobante, $disk, $pdfPath);
-        }
+        $pdfPath = $ridePdfService->generarYGuardar($comprobante, $disk, $pdfPath);
 
         $mail = Mail::to($email);
         if (! empty($comprobante->cliente?->email_cc)) {

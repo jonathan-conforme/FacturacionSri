@@ -10,12 +10,10 @@ class ComprobanteController extends Controller
 {
     public function descargarRide(Comprobante $comprobante, RidePdfService $ridePdfService)
     {
-        $disk = config('filesystems.default', 'local');
-        $path = $comprobante->pdf_ride_path;
+        abort_unless($comprobante->estado_sri === 'AUTORIZADO', 404, 'El RIDE solo existe para comprobantes autorizados.');
 
-        if (! $path || ! Storage::disk($disk)->exists($path)) {
-            $path = $ridePdfService->generarYGuardar($comprobante, $disk);
-        }
+        $disk = config('filesystems.default', 'local');
+        $path = $ridePdfService->generarYGuardar($comprobante, $disk);
 
         return Storage::disk($disk)->response(
             $path,

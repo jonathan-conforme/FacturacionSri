@@ -16,19 +16,11 @@ class RidePdfService
             throw new InvalidArgumentException("El comprobante {$comprobante->id} no tiene clave_acceso.");
         }
 
-        $comprobante->loadMissing(['emisor', 'cliente', 'detalles']);
+        $comprobante->loadMissing(['emisor', 'cliente', 'detalles', 'motivos', 'retencionDetalles', 'comprobanteModificado']);
 
         $disk = $disk ?? config('filesystems.default', 'local');
         $path = $path ?? "sri/rides/RIDE_{$clave}.pdf";
         $storage = Storage::disk($disk);
-
-        if ($storage->exists($path) && ($storage->size($path) ?? 0) > 0) {
-            if ($comprobante->pdf_ride_path !== $path) {
-                $comprobante->forceFill(['pdf_ride_path' => $path])->save();
-            }
-
-            return $path;
-        }
 
         $pdf = Pdf::loadView('pdf.ride_comprobante', [
             'comprobante' => $comprobante,

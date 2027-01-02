@@ -132,7 +132,11 @@ class ReenvioComprobanteService
                 ? Carbon::parse($aut['fechaAutorizacion'])->setTimezone(config('app.timezone'))->toDateTimeString()
                 : null,
             'mensajes_sri' => json_encode([], JSON_UNESCAPED_UNICODE),
+            'numero_autorizacion' => $aut['numeroAutorizacion'] ?? $c->clave_acceso,
+            'xml_autorizado_path' => \App\Services\Sri\XmlAutorizado::guardar($c, $aut),
         ]);
+
+        \App\Jobs\EnviarComprobanteSriJob::dispatch($c->id);
 
         return $c;
     }

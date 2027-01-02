@@ -138,6 +138,7 @@ class SriService
                     'estado' => 'AUTORIZADO',
                     'numeroAutorizacion' => $aut->numeroAutorizacion,
                     'fechaAutorizacion' => $aut->fechaAutorizacion,
+                    'comprobante' => $aut->comprobante ?? null,
                     'errores' => [],
                 ];
             } else {

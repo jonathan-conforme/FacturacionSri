@@ -14,6 +14,9 @@
 </head>
 <body>
     @php
+        $titulo = ['01' => 'FACTURA', '04' => 'NOTA DE CRÉDITO', '05' => 'NOTA DE DÉBITO', '07' => 'COMPROBANTE DE RETENCIÓN'][$comprobante->tipo_comprobante] ?? 'COMPROBANTE';
+        $porTarifa = $detalles->groupBy(fn ($d) => (string) (float) $d->tarifa);
+        $modificado = $comprobante->comprobanteModificado;
         $numero = "{$comprobante->establecimiento}-{$comprobante->punto_emision}-{$comprobante->secuencial}";
     @endphp
 
@@ -21,7 +24,23 @@
         <strong>{{ $emisor->razon_social ?? 'EMISOR' }}</strong><br>
         RUC: {{ $emisor->ruc ?? '-' }}<br>
         Matriz: {{ $emisor->dir_matriz ?? '-' }}<br>
-        Comprobante: {{ $numero }} | Estado SRI: {{ $comprobante->estado_sri }}<br>
+        @if(! empty($emisor->dir_establecimiento))
+            Establecimiento: {{ $emisor->dir_establecimiento }}<br>
+        @endif
+        Obligado a llevar contabilidad: {{ $emisor->obligado_contabilidad ?? 'NO' }}<br>
+        @if(! empty($emisor->contribuyente_especial))
+            Contribuyente especial: {{ $emisor->contribuyente_especial }}<br>
+        @endif
+        <strong>{{ $titulo }} No. {{ $numero }}</strong> | Estado SRI: {{ $comprobante->estado_sri }}<br>
+        Número de autorización: {{ $comprobante->numero_autorizacion ?? $comprobante->clave_acceso }}<br>
+        Ambiente: {{ (string) ($emisor->ambiente ?? '1') === '2' ? 'PRODUCCIÓN' : 'PRUEBAS' }} | Emisión: NORMAL<br>
+        Fecha de emisión: {{ \Carbon\Carbon::parse($comprobante->fecha_emision)->format('d/m/Y') }}<br>
+        @if($modificado)
+            Modifica la factura: {{ $modificado->establecimiento }}-{{ $modificado->punto_emision }}-{{ $modificado->secuencial }}<br>
+        @endif
+        @if($comprobante->motivo)
+            Motivo: {{ $comprobante->motivo }}<br>
+        @endif
         Fecha autorización: {{ $comprobante->fecha_autorizacion ?? 'Pendiente' }}<br>
         <div class="clave">Clave de acceso: {{ $comprobante->clave_acceso }}</div>
     </div>
@@ -32,54 +51,62 @@
         <strong>Correo:</strong> {{ $cliente->email ?? '-' }}
     </div>
 
-    <table class="grid">
-        <thead>
-            <tr>
-                <th>Descripción</th>
-                <th class="num">Cant.</th>
-                <th class="num">P. Unit.</th>
-                <th class="num">Subtotal</th>
-            </tr>
-        </thead>
-        <tbody>
-            @forelse($detalles as $det)
+    @if($comprobante->tipo_comprobante === '07')
+        <table class="grid">
+            <tr><th>Documento sustento</th><th>Impuesto</th><th>Código</th><th class="num">Base</th><th class="num">%</th><th class="num">Retenido</th></tr>
+            @foreach($comprobante->retencionDetalles as $ret)
                 <tr>
-                    <td>{{ $det->descripcion ?? $det->codigo_principal ?? 'Ítem' }}</td>
-                    <td class="num">{{ number_format((float) $det->cantidad, 2) }}</td>
-                    <td class="num">{{ number_format((float) $det->precio_unitario, 2) }}</td>
-                    <td class="num">{{ number_format((float) $det->precio_total_sin_impuesto, 2) }}</td>
+                    <td>{{ $ret->num_doc_sustento }}</td>
+                    <td>{{ ['1' => 'Renta', '2' => 'IVA', '6' => 'ISD'][$ret->codigo_impuesto] ?? $ret->codigo_impuesto }}</td>
+                    <td>{{ $ret->codigo_retencion }}</td>
+                    <td class="num">{{ number_format((float) $ret->base_imponible, 2) }}</td>
+                    <td class="num">{{ number_format((float) $ret->porcentaje_retener, 2) }}</td>
+                    <td class="num">{{ number_format((float) $ret->valor_retenido, 2) }}</td>
                 </tr>
-            @empty
-                <tr>
-                    <td colspan="4">Sin detalle registrado.</td>
-                </tr>
-            @endforelse
-        </tbody>
-    </table>
-
-    <br>
-
-    <table class="grid">
-        <tr>
-            <th>Subtotal sin impuestos</th>
-            <td class="num">${{ number_format((float) $comprobante->total_sin_impuestos, 2) }}</td>
-        </tr>
-        <tr>
-            <th>Subtotal 15%</th>
-            <td class="num">${{ number_format((float) $comprobante->subtotal_15, 2) }}</td>
-        </tr>
-        <tr>
-            <th>Subtotal 0%</th>
-            <td class="num">${{ number_format((float) $comprobante->subtotal_0, 2) }}</td>
-        </tr>
-        <tr>
-            <th>IVA</th>
-            <td class="num">${{ number_format((float) $comprobante->monto_iva, 2) }}</td>
-        </tr>
-        <tr>
-            <th>TOTAL</th>
-            <td class="num"><strong>${{ number_format((float) $comprobante->importe_total, 2) }}</strong></td>
-        </tr>
-    </table>
+            @endforeach
+        </table>
+        <br>
+        <table class="grid">
+            <tr><th>TOTAL RETENIDO</th><td class="num"><strong>${{ number_format((float) $comprobante->importe_total, 2) }}</strong></td></tr>
+        </table>
+    @else
+        <table class="grid">
+            @if($comprobante->tipo_comprobante === '05')
+                <tr><th>Motivo</th><th class="num">Valor</th></tr>
+                @foreach($comprobante->motivos as $motivo)
+                    <tr><td>{{ $motivo->razon }}</td><td class="num">{{ number_format((float) $motivo->valor, 2) }}</td></tr>
+                @endforeach
+            @else
+                <tr><th>Código</th><th>Descripción</th><th class="num">Cant.</th><th class="num">P. Unit.</th><th class="num">Desc.</th><th class="num">Subtotal</th></tr>
+                @foreach($detalles as $det)
+                    <tr>
+                        <td>{{ $det->codigo_principal }}</td>
+                        <td>{{ $det->descripcion }}</td>
+                        <td class="num">{{ rtrim(rtrim(number_format((float) $det->cantidad, 6), '0'), '.') }}</td>
+                        <td class="num">{{ number_format((float) $det->precio_unitario, 2) }}</td>
+                        <td class="num">{{ number_format((float) $det->descuento, 2) }}</td>
+                        <td class="num">{{ number_format((float) $det->precio_total_sin_impuesto, 2) }}</td>
+                    </tr>
+                @endforeach
+            @endif
+        </table>
+        <br>
+        <table class="grid">
+            <tr><th>Subtotal sin impuestos</th><td class="num">${{ number_format((float) $comprobante->total_sin_impuestos, 2) }}</td></tr>
+            @if($comprobante->tipo_comprobante === '05')
+                <tr><th>IVA {{ (float) ($comprobante->tarifa_iva ?? 15) }}%</th><td class="num">${{ number_format((float) $comprobante->monto_iva, 2) }}</td></tr>
+            @else
+                <tr><th>Total descuento</th><td class="num">${{ number_format((float) $detalles->sum('descuento'), 2) }}</td></tr>
+                @foreach($porTarifa as $tarifa => $grupo)
+                    <tr><th>Subtotal {{ (float) $tarifa }}%</th><td class="num">${{ number_format((float) $grupo->sum('base_imponible'), 2) }}</td></tr>
+                    <tr><th>IVA {{ (float) $tarifa }}%</th><td class="num">${{ number_format((float) $grupo->sum('valor_impuesto'), 2) }}</td></tr>
+                @endforeach
+            @endif
+            @if((float) $comprobante->propina > 0)
+                <tr><th>Propina</th><td class="num">${{ number_format((float) $comprobante->propina, 2) }}</td></tr>
+            @endif
+            <tr><th>TOTAL</th><td class="num"><strong>${{ number_format((float) $comprobante->importe_total, 2) }}</strong></td></tr>
+        </table>
+    @endif
 </body>
 </html>

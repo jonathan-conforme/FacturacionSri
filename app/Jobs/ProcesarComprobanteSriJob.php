@@ -2,7 +2,9 @@
 
 namespace App\Jobs;
 
+use App\Models\Comprobante;
 use App\Services\Sri\SriService;
+use App\Services\Sri\XmlAutorizado;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -92,8 +94,15 @@ class ProcesarComprobanteSriJob implements ShouldQueue
 
 
 
-        // Opcional: Aquí mismo podrías despachar otro Job para generar el PDF RIDE y enviarlo por correo
-        // if ($resAutorizacion['estado'] === 'AUTORIZADO') { ... }
+        // Guías de remisión aún no tienen RIDE ni envío por correo
+        if ($this->comprobante instanceof Comprobante && $resAutorizacion['estado'] === 'AUTORIZADO') {
+            $this->comprobante->update([
+                'numero_autorizacion' => $resAutorizacion['numeroAutorizacion'] ?? $this->comprobante->clave_acceso,
+                'xml_autorizado_path' => XmlAutorizado::guardar($this->comprobante, $resAutorizacion),
+            ]);
+
+            EnviarComprobanteSriJob::dispatch($this->comprobante->id);
+        }
     }
 
     public function failed(\Throwable $exception): void

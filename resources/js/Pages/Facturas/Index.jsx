@@ -31,6 +31,18 @@ import {
 
 function RowActionMenu({ c, open, onToggle, onClose, onReintentar, estaEncolando, puedeReintentar }) {
     const menuRef = useRef(null);
+    const [posicion, setPosicion] = useState({});
+
+    // Posición fija para que el menú no lo recorte el scroll de la tabla
+    const alternar = (e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const arriba = window.innerHeight - r.bottom < 200;
+        setPosicion({
+            right: document.documentElement.clientWidth - r.right,
+            ...(arriba ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
+        });
+        onToggle();
+    };
 
     useEffect(() => {
         if (!open) return;
@@ -42,9 +54,13 @@ function RowActionMenu({ c, open, onToggle, onClose, onReintentar, estaEncolando
         };
         document.addEventListener('mousedown', onDocClick);
         document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('scroll', onClose, true);
+        window.addEventListener('resize', onClose);
         return () => {
             document.removeEventListener('mousedown', onDocClick);
             document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('scroll', onClose, true);
+            window.removeEventListener('resize', onClose);
         };
     }, [open, onClose]);
 
@@ -52,7 +68,7 @@ function RowActionMenu({ c, open, onToggle, onClose, onReintentar, estaEncolando
 
     return (
         <div ref={menuRef} className="relative inline-flex items-center justify-end gap-1">
-            {c.pdf_ride_path && (
+            {c.estado_sri === 'AUTORIZADO' && (
                 <a
                     href={route('comprobantes.ride', c.id)}
                     target="_blank"
@@ -82,7 +98,7 @@ function RowActionMenu({ c, open, onToggle, onClose, onReintentar, estaEncolando
                 type="button"
                 size="icon"
                 variant="outline"
-                onClick={onToggle}
+                onClick={alternar}
                 aria-expanded={open}
                 aria-label="Más acciones"
                 className="size-7 border-border/80 bg-white text-primary hover:bg-secondary"
@@ -93,7 +109,8 @@ function RowActionMenu({ c, open, onToggle, onClose, onReintentar, estaEncolando
             {open && (
                 <div
                     role="menu"
-                    className="absolute right-0 top-full z-50 mt-1.5 w-44 rounded-lg border border-border bg-white p-1 text-left shadow-lg"
+                    style={posicion}
+                    className="fixed z-50 w-44 rounded-lg border border-border bg-white p-1 text-left shadow-lg"
                 >
                     {tieneXml && (
                         <a
@@ -303,7 +320,7 @@ export default function Index({ comprobantes, filters }) {
                                     <option value="EN_COLA">EN COLA</option>
                                     <option value="AUTORIZADO">AUTORIZADO</option>
                                     <option value="DEVUELTA">DEVUELTA</option>
-                                    <option value="NO_AUTORIZADO">NO AUTORIZADO</option>
+                                    <option value="NO AUTORIZADO">NO AUTORIZADO</option>
                                     <option value="ERROR">ERROR</option>
                                 </select>
                                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
