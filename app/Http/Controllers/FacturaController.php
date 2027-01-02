@@ -6,8 +6,6 @@ use App\Http\Requests\Factura\StoreFacturaRequest;
 use App\Models\Comprobante;
 use App\Services\CatalogosService;
 use App\Services\FacturaService;
-use App\Jobs\ProcesarComprobanteSriJob;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -62,31 +60,16 @@ class FacturaController extends Controller
         try {
             $comprobante = $this->facturaService->crearYProcesarFactura($request->validated());
 
+            if ($comprobante->estado_sri === 'ERROR') {
+                return redirect()->route('facturas.index')
+                    ->with('error', 'La factura se guardó, pero no se pudo firmar. Revisa el mensaje y reintenta.');
+            }
+
             return redirect()->route('facturas.index')
                 ->with('success', 'Factura firmada y enviada a la cola de autorización del SRI..');
         } catch (\Exception $e) {
             return redirect()->back()
                 ->with('error', 'No se pudo completar el proceso: '.$e->getMessage());
         }
-    }
-
-   public function reintentarSri(Comprobante $comprobante)
-    {
-        if ($comprobante->estado_sri === 'AUTORIZADO') {
-            return back()->with('info', 'Este comprobante ya se encuentra autorizado.');
-        }
-
-        if (! $comprobante->xml_firmado_path || ! Storage::exists($comprobante->xml_firmado_path)) {
-            return back()->with('error', 'No se encontró el XML firmado en disco para reintentar este comprobante.');
-        }
-
-        $comprobante->update([
-            'estado_sri' => 'EN_COLA',
-            'mensajes_sri' => null,
-        ]);
-
-        ProcesarComprobanteSriJob::dispatch($comprobante);
-
-        return back()->with('info', 'Comprobante enviado nuevamente a la cola del SRI.');
     }
 }

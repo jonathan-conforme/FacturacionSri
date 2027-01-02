@@ -5,20 +5,16 @@ namespace App\Services;
 use App\Models\Comprobante;
 use App\Models\Emisor;
 use App\Models\ImpuestoTarifa;
-use App\Services\Sri\SignatureService;
-use App\Services\Sri\SriService;
-use App\Services\Xml\XmlNotaDebitoBuilder;
+use App\Services\Sri\EmisionElectronica;
+use App\Services\Sri\NumeracionSri;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use App\Jobs\ProcesarComprobanteSriJob;
 
 class NotaDebitoService
 {
     public function __construct(
-        protected SriService $sriService,
-        protected SignatureService $signatureService,
-        protected XmlNotaDebitoBuilder $xmlBuilder
+        protected NumeracionSri $numeracion,
+        protected EmisionElectronica $emision
     ) {}
 
     public function crear(array $data): Comprobante
@@ -30,28 +26,17 @@ class NotaDebitoService
             $establecimiento = $emisor->codigo_establecimiento ?? $emisor->establecimiento ?? $facturaOrigen?->establecimiento ?? '001';
             $puntoEmision = $emisor->punto_emision ?? $facturaOrigen?->punto_emision ?? '001';
 
-            $ultimoSecuencial = Comprobante::where('emisor_id', $emisor->id)
-                ->where('establecimiento', $establecimiento)
-                ->where('punto_emision', $puntoEmision)
-                ->where('tipo_comprobante', '05')
-                ->lockForUpdate()
-                ->max('secuencial');
-
-            $secuencial = str_pad(((int) $ultimoSecuencial) + 1, 9, '0', STR_PAD_LEFT);
             $fechaEmision = $data['fecha_emision'] ?? now()->toDateString();
 
-            $fechaFormateada = Carbon::parse($fechaEmision)->format('dmY');
-            $codigoNumerico = str_pad((string) random_int(1, 99999999), 8, '0', STR_PAD_LEFT);
+            $secuencial = $this->numeracion->siguienteSecuencial(
+                Comprobante::where('emisor_id', $emisor->id)
+                    ->where('tipo_comprobante', '05')
+                    ->where('establecimiento', $establecimiento)
+                    ->where('punto_emision', $puntoEmision)
+            );
 
-            $claveAcceso = $this->sriService->generarClaveAcceso(
-                $fechaFormateada,
-                '05',
-                $emisor->ruc,
-                (string) ($emisor->ambiente ?? '1'),
-                $establecimiento,
-                $puntoEmision,
-                $secuencial,
-                $codigoNumerico
+            $claveAcceso = $this->numeracion->claveAcceso(
+                $emisor, '05', $fechaEmision, $establecimiento, $puntoEmision, $secuencial
             );
 
             $tarifa = ImpuestoTarifa::where('codigo_impuesto', '2')
@@ -97,65 +82,8 @@ class NotaDebitoService
             return $comprobante;
         });
 
-        $this->procesarSri($comprobante);
+        $this->emision->firmarYEncolar($comprobante);
 
         return $comprobante;
-    }
-
-    public function procesarSri(Comprobante $comprobante): void
-    {
-        $password = null;
-
-        try {
-            $emisor = $comprobante->emisor;
-
-            $p12Relativo = $emisor->p12_path ?? $emisor->firma_p12_path ?? $emisor->firma_path;
-            if (! $p12Relativo) {
-                throw new \Exception('El emisor no tiene configurada la ruta del archivo de firma digital (.p12).');
-            }
-
-            $p12Fullpath = Storage::exists($p12Relativo)
-                ? Storage::path($p12Relativo)
-                : (file_exists($p12Relativo) ? $p12Relativo : null);
-
-            if (! $p12Fullpath || ! file_exists($p12Fullpath)) {
-                throw new \Exception("No se encontró el archivo .p12 en storage: {$p12Relativo}");
-            }
-
-            $password = ! empty($emisor->p12_password)
-                ? decrypt($emisor->p12_password)
-                : $emisor->clave_p12;
-
-            if (empty($password)) {
-                throw new \Exception('La contraseña de la firma .p12 está vacía.');
-            }
-
-            // 1. Generar XML sin firmar y guardar en disco
-            $xmlString = $this->xmlBuilder->build($comprobante);
-            $relXmlGenerado = "sri/xml_generados/{$comprobante->clave_acceso}.xml";
-            Storage::put($relXmlGenerado, $xmlString);
-
-            // 2. Firmar XML y guardar en disco
-            $xmlFirmado = $this->signatureService->firmarXml($xmlString, $p12Fullpath, $password);
-            $relXmlFirmado = "sri/xml_firmados/{$comprobante->clave_acceso}_firmado.xml";
-            Storage::put($relXmlFirmado, $xmlFirmado);
-
-            // 3. Guardar rutas y despachar a la cola
-            $comprobante->update([
-                'xml_generado_path' => $relXmlGenerado,
-                'xml_firmado_path' => $relXmlFirmado,
-                'estado_sri' => 'EN_COLA',
-            ]);
-
-            ProcesarComprobanteSriJob::dispatch($comprobante);
-
-        } catch (\Exception $e) {
-            $mensaje = $password ? str_replace($password, '********', $e->getMessage()) : $e->getMessage();
-
-            $comprobante->update([
-                'estado_sri' => 'ERROR',
-                'mensajes_sri' => json_encode([$mensaje], JSON_UNESCAPED_UNICODE),
-            ]);
-        }
     }
 }

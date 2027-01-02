@@ -8,7 +8,7 @@ use SimpleXMLElement;
 
 class XmlNotaDebitoBuilder
 {
-    public function build(Comprobante $comprobante): string
+    public function generarXml(Comprobante $comprobante): string
     {
         $comprobante->load(['emisor', 'cliente', 'motivos', 'comprobanteModificado']);
 

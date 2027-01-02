@@ -36,7 +36,7 @@ Route::middleware('auth')->group(function () {
     Route::resource('facturas', FacturaController::class);
 
     //comprobantes
-    Route::post('/comprobantes/{comprobante}/reintentar-sri', [FacturaController::class, 'reintentarSri'])
+    Route::post('/comprobantes/{comprobante}/reintentar-sri', [ComprobanteController::class, 'reintentar'])
     ->name('comprobantes.reintentarSri');
 
     // Clientes

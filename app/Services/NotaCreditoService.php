@@ -4,23 +4,17 @@ namespace App\Services;
 
 use App\Models\Comprobante;
 use App\Models\Emisor;
-use App\Services\Sri\SignatureService;
-use App\Services\Sri\SriService;
-use App\Services\Xml\XmlNotaCreditoBuilder;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\ValidationException;
-use App\Jobs\ProcesarComprobanteSriJob;
+use App\Services\Sri\EmisionElectronica;
+use App\Services\Sri\NumeracionSri;
 use Carbon\Carbon;
-use Exception;
-use Throwable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class NotaCreditoService
 {
     public function __construct(
-        protected SriService $sriService,
-        protected XmlNotaCreditoBuilder $xmlBuilder,
-        protected SignatureService $signatureService
+        protected NumeracionSri $numeracion,
+        protected EmisionElectronica $emision
     ) {}
 
     /**
@@ -32,7 +26,9 @@ class NotaCreditoService
     {
         $nc = DB::transaction(fn () => $this->crearRegistro($data));
 
-        return $this->firmarYEnviar($nc);
+        $this->emision->firmarYEncolar($nc);
+
+        return $nc;
     }
 
     // ------------------------------------------------------------------
@@ -145,24 +141,15 @@ class NotaCreditoService
         }
 
         // Secuencial propio de las notas de crédito (no se mezcla con facturas)
-        $ultimo = Comprobante::where('emisor_id', $emisor->id)
-            ->where('tipo_comprobante', '04')
-            ->where('establecimiento', $emisor->codigo_establecimiento)
-            ->where('punto_emision', $emisor->punto_emision)
-            ->lockForUpdate()
-            ->max('secuencial');
+        $secuencial = $this->numeracion->siguienteSecuencial(
+            Comprobante::where('emisor_id', $emisor->id)
+                ->where('tipo_comprobante', '04')
+                ->where('establecimiento', $emisor->codigo_establecimiento)
+                ->where('punto_emision', $emisor->punto_emision)
+        );
 
-        $secuencial = str_pad((string) (((int) $ultimo) + 1), 9, '0', STR_PAD_LEFT);
-
-        $claveAcceso = $this->sriService->generarClaveAcceso(
-            $fechaEmision->format('dmY'),
-            '04',
-            $emisor->ruc,
-            $emisor->ambiente,
-            $emisor->codigo_establecimiento,
-            $emisor->punto_emision,
-            $secuencial,
-            str_pad((string) random_int(1, 99999999), 8, '0', STR_PAD_LEFT)
+        $claveAcceso = $this->numeracion->claveAcceso(
+            $emisor, '04', $fechaEmision, $emisor->codigo_establecimiento, $emisor->punto_emision, $secuencial
         );
 
         $nc = Comprobante::create([
@@ -187,52 +174,6 @@ class NotaCreditoService
 
         foreach ($lineas as $linea) {
             $nc->detalles()->create($linea);
-        }
-
-        return $nc;
-    }
-
-    // ------------------------------------------------------------------
-    // 2. Generar XML, firmar y enviar
-    // ------------------------------------------------------------------
-    protected function firmarYEnviar(Comprobante $nc): Comprobante
-    {
-        $emisor = $nc->emisor;
-        $password = null;
-
-        try {
-            $xml = $this->xmlBuilder->generarXml($nc);
-            $xmlPath = "sri/xml_generados/{$nc->clave_acceso}.xml";
-            Storage::put($xmlPath, $xml);
-
-            $p12Path = Storage::path($emisor->p12_path);
-
-            if (! file_exists($p12Path)) {
-                throw new Exception('El certificado .p12 no existe en la ruta configurada.');
-            }
-
-            $password = decrypt($emisor->p12_password);
-
-            $xmlFirmado = $this->signatureService->firmarXml($xml, $p12Path, $password);
-            $xmlFirmadoPath = "sri/xml_firmados/{$nc->clave_acceso}_firmado.xml";
-            Storage::put($xmlFirmadoPath, $xmlFirmado);
-
-            $nc->update([
-                'xml_generado_path' => $xmlPath,
-                'xml_firmado_path' => $xmlFirmadoPath,
-                'estado_sri' => 'EN_COLA',// Marcamos como EN_COLA para que el Job procese la nota de crédito en segundo plano
-            ]);
-            // Despachar el Job para procesar la nota de crédito en segundo plano
-            ProcesarComprobanteSriJob::dispatch($nc);
-
-        } catch (Throwable $e) {
-            // ProcessFailedException incluye el comando completo (con la contraseña del .p12)
-            $mensaje = $password ? str_replace($password, '********', $e->getMessage()) : $e->getMessage();
-
-            $nc->update([
-                'estado_sri' => 'ERROR',
-                'mensajes_sri' => json_encode([$mensaje], JSON_UNESCAPED_UNICODE),
-            ]);
         }
 
         return $nc;
