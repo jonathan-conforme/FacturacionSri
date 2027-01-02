@@ -3,63 +3,40 @@
 namespace App\Http\Controllers;
 
 use App\Models\Comprobante;
-use Illuminate\Http\Request;
+use App\Services\RidePdfService;
+use Illuminate\Support\Facades\Storage;
 
 class ComprobanteController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
-    public function index()
+    public function descargarRide(Comprobante $comprobante, RidePdfService $ridePdfService)
     {
-        //
+        $disk = config('filesystems.default', 'local');
+        $path = $comprobante->pdf_ride_path;
+
+        if (! $path || ! Storage::disk($disk)->exists($path)) {
+            $path = $ridePdfService->generarYGuardar($comprobante, $disk);
+        }
+
+        return Storage::disk($disk)->response(
+            $path,
+            "RIDE_{$comprobante->clave_acceso}.pdf",
+            ['Content-Type' => 'application/pdf']
+        );
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
+    public function descargarXml(Comprobante $comprobante)
     {
-        //
-    }
+        $disk = config('filesystems.default', 'local');
+        $path = $comprobante->xml_autorizado_path
+            ?? $comprobante->xml_firmado_path
+            ?? $comprobante->xml_generado_path;
 
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(Request $request)
-    {
-        //
-    }
+        abort_unless($path && Storage::disk($disk)->exists($path), 404, 'XML no disponible.');
 
-    /**
-     * Display the specified resource.
-     */
-    public function show(Comprobante $comprobante)
-    {
-        //
-    }
-
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(Comprobante $comprobante)
-    {
-        //
-    }
-
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(Request $request, Comprobante $comprobante)
-    {
-        //
-    }
-
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy(Comprobante $comprobante)
-    {
-        //
+        return Storage::disk($disk)->download(
+            $path,
+            "{$comprobante->clave_acceso}.xml",
+            ['Content-Type' => 'application/xml']
+        );
     }
 }

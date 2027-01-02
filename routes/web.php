@@ -10,6 +10,7 @@ use App\Http\Controllers\NotaCreditoController;
 use App\Http\Controllers\NotaDebitoController;
 use App\Http\Controllers\GuiaRemisionController;
 use App\Http\Controllers\RetencionController;
+use App\Http\Controllers\ComprobanteController;
 
 use Inertia\Inertia;
 
@@ -57,6 +58,13 @@ Route::middleware('auth')->group(function () {
 
     //Retencion
     Route::resource('retenciones', RetencionController::class);
+
+    //ridepdf
+    Route::get('/comprobantes/{comprobante}/ride', [ComprobanteController::class, 'descargarRide'])
+        ->name('comprobantes.ride');
+
+    Route::get('/comprobantes/{comprobante}/xml', [ComprobanteController::class, 'descargarXml'])
+        ->name('comprobantes.xml');
     });
 
 

@@ -38,6 +38,9 @@ class Comprobante extends Model
         'xml_generado_path',
         'xml_firmado_path',
         'pdf_ride_path',
+        'correo_enviado_at',
+        'correo_estado',
+        'correo_error',
     ];
 
     protected $casts = [
